@@ -1,0 +1,27 @@
+{
+  "name": "mcp-ms-todo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "mcp-ms-todo": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "login": "node dist/login.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@azure/msal-node": "^7.2.4",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -34,6 +34,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("POST /authorize", s.m.Route("consent", http.HandlerFunc(s.consent)))
 	mux.Handle("GET /oauth/callback", s.m.Route("callback", http.HandlerFunc(s.callback)))
 	mux.Handle("POST /register", s.m.Route("register", http.HandlerFunc(s.register)))
+	mux.Handle("POST /token", s.m.Route("token", http.HandlerFunc(s.token)))
 }
 
 func (s *Server) asMetadata(w http.ResponseWriter, _ *http.Request) {

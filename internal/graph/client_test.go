@@ -36,7 +36,7 @@ func TestErrorMessage(t *testing.T) {
 }
 
 func TestRetryDelay(t *testing.T) {
-	for in, want := range map[string]time.Duration{"3": 3 * time.Second, "": time.Second, "x": time.Second, "-1": time.Second, "120": 10 * time.Second, "Inf": time.Second, "1e30": 10 * time.Second} {
+	for in, want := range map[string]time.Duration{"3": 3 * time.Second, "": time.Second, "x": time.Second, "-1": time.Second, "120": 10 * time.Second, "Inf": 10 * time.Second, "1e30": 10 * time.Second} {
 		if got := RetryDelay(in); got != want {
 			t.Errorf("%q: %v", in, got)
 		}

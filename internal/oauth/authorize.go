@@ -75,7 +75,7 @@ func (s *Server) redirectErr(w http.ResponseWriter, r *http.Request, endpoint, r
 		q.Set("state", state)
 	}
 	u.RawQuery = q.Encode()
-	http.Redirect(w, r, u.String(), http.StatusFound)
+	http.Redirect(w, r, u.String(), http.StatusFound) // #nosec G710 -- redirect_uri was matched against the sealed client registration and allowlist
 }
 
 func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {

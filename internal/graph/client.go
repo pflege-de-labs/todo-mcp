@@ -103,7 +103,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 		return err
 	}
 	if res.StatusCode == 429 {
-		res.Body.Close()
+		_ = res.Body.Close()
 		if err := c.sleep(ctx, RetryDelay(res.Header.Get("Retry-After"))); err != nil {
 			return err
 		}

@@ -1,0 +1,10 @@
+.git
+.worktrees
+.superpowers
+spike
+src
+test
+node_modules
+dist
+.env
+coverage.out

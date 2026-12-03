@@ -1,0 +1,61 @@
+// Package app wires the OAuth proxy, resource middleware and MCP server into HTTP handlers.
+package app
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/MicahParks/keyfunc/v3"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/pflege-de-labs/todo-mcp/internal/config"
+	"github.com/pflege-de-labs/todo-mcp/internal/graph"
+	"github.com/pflege-de-labs/todo-mcp/internal/oauth"
+	"github.com/pflege-de-labs/todo-mcp/internal/resource"
+	"github.com/pflege-de-labs/todo-mcp/internal/server"
+	"github.com/pflege-de-labs/todo-mcp/internal/telemetry"
+)
+
+type App struct {
+	Handler, Metrics http.Handler
+	Ready            func() bool
+}
+
+// New does not fail on an unreachable JWKS; /readyz stays 503 until keys load.
+func New(ctx context.Context, cfg config.Config, hc *http.Client, version string) (*App, error) {
+	m, metrics, err := telemetry.New()
+	if err != nil {
+		return nil, err
+	}
+	kf, err := keyfunc.NewDefaultCtx(ctx, []string{cfg.JWKSURL()})
+	if err != nil {
+		return nil, err
+	}
+	sealer, err := oauth.NewSealer(cfg.StateKey)
+	if err != nil {
+		return nil, err
+	}
+	allow, err := oauth.ParseAllowlist(cfg.AllowedRedirects)
+	if err != nil {
+		return nil, err
+	}
+
+	mux := http.NewServeMux()
+	oauth.NewServer(cfg, sealer, allow, hc, m).Register(mux)
+
+	srv := server.New(graph.NewOBO(cfg, hc, m), cfg.GraphURL, hc, m, version)
+	mcpH := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+		&mcp.StreamableHTTPOptions{Stateless: true})
+	mux.Handle("/mcp", m.Route("mcp", resource.Middleware(cfg, resource.Verifier(cfg, kf.Keyfunc))(mcpH)))
+
+	ready := func() bool {
+		keys, err := kf.Storage().KeyReadAll(context.Background())
+		return err == nil && len(keys) > 0
+	}
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		if !ready() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+	})
+	return &App{Handler: mux, Metrics: metrics, Ready: ready}, nil
+}

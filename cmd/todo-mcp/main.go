@@ -1,0 +1,68 @@
+// Command todo-mcp serves a multi-user Microsoft To Do MCP server over HTTP.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	_ "time/tzdata" // the distroless image ships no zoneinfo
+
+	"github.com/pflege-de-labs/todo-mcp/internal/app"
+	"github.com/pflege-de-labs/todo-mcp/internal/config"
+)
+
+var version = "dev"
+
+func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+	if err := run(ctx, os.Getenv); err != nil {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func newServer(addr string, h http.Handler) *http.Server {
+	// WriteTimeout exceeds the 60 s upper bound of Graph retries and tool calls.
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		WriteTimeout: 65 * time.Second, IdleTimeout: 120 * time.Second}
+}
+
+func run(ctx context.Context, getenv func(string) string) error {
+	cfg, err := config.Load(getenv)
+	if err != nil {
+		return err
+	}
+	a, err := app.New(ctx, cfg, &http.Client{Timeout: 30 * time.Second}, version)
+	if err != nil {
+		return err
+	}
+	servers := []*http.Server{newServer(cfg.Addr, a.Handler), newServer(cfg.MetricsAddr, a.Metrics)}
+	errc := make(chan error, len(servers))
+	for _, s := range servers {
+		go func() { errc <- s.ListenAndServe() }()
+	}
+	slog.Info("started", "version", version, "addr", cfg.Addr, "metrics_addr", cfg.MetricsAddr, "base_url", cfg.BaseURL)
+
+	select {
+	case err = <-errc:
+	case <-ctx.Done():
+		err = nil
+	}
+	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, s := range servers {
+		err = errors.Join(err, s.Shutdown(sctx))
+	}
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return fmt.Errorf("serve: %w", err)
+}

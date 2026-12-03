@@ -24,6 +24,7 @@ spec:
         {{- end }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -64,6 +65,12 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: STATE_KEY
+          {{- if .Values.preStopSleepSeconds }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.preStopSleepSeconds }}
+          {{- end }}
           livenessProbe:
             httpGet:
               path: /livez

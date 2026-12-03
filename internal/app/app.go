@@ -51,7 +51,8 @@ func New(ctx context.Context, cfg config.Config, hc *http.Client, version string
 	srv := server.New(graph.NewOBO(cfg, hc, m), cfg.GraphURL, hc, m, version)
 	mcpH := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true})
-	mux.Handle("/mcp", m.Route("mcp", resource.Middleware(cfg, resource.Verifier(cfg, kf.Keyfunc))(deadline(55*time.Second, mcpH))))
+	// Stateless mode serves only POST; method-less patterns would let junk methods into metrics labels.
+	mux.Handle("POST /mcp", m.Route("mcp", resource.Middleware(cfg, resource.Verifier(cfg, kf.Keyfunc))(deadline(55*time.Second, mcpH))))
 
 	ready := func() bool {
 		keys, err := kf.Storage().KeyReadAll(context.Background())

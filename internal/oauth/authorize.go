@@ -24,14 +24,21 @@ var b64url = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // authTx is the sealed authorization transaction; it never holds the client_id itself (URL length).
 type authTx struct {
-	ClientHash, ClientName, RedirectURI, State, Challenge string
-	CookieHash                                            string
-	EntraVerifier                                         string `json:",omitempty"`
+	ClientHash    string `json:"c"`
+	RedirectURI   string `json:"r"`
+	State         string `json:"s"`
+	Challenge     string `json:"p"`
+	CookieHash    string `json:"b"`
+	EntraVerifier string `json:"v,omitempty"`
 }
 
 // codeData is kept minimal because the sealed code travels in a length-limited redirect URL.
 type codeData struct {
-	ClientHash, RedirectURI, Challenge, EntraVerifier, EntraCode string
+	ClientHash    string `json:"c"`
+	RedirectURI   string `json:"r"`
+	Challenge     string `json:"p"`
+	EntraVerifier string `json:"v"`
+	EntraCode     string `json:"e"`
 }
 
 //go:embed consent.html
@@ -109,9 +116,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_request", "state too long")
 		return
 	}
-	slog.Info("authorize", "client_name", c.Name, "scope", q.Get("scope"), "resource", q.Get("resource"))
+	slog.Info("authorize", "client_name", c.Name, "scope", trunc(q.Get("scope")), "resource", trunc(q.Get("resource")))
 	cookie := rand.Text()
-	tx := authTx{ClientHash: s256(q.Get("client_id")), ClientName: c.Name, RedirectURI: ru,
+	tx := authTx{ClientHash: s256(q.Get("client_id")), RedirectURI: ru,
 		State: q.Get("state"), Challenge: q.Get("code_challenge"), CookieHash: s256(cookie)}
 	sealed, err := s.sealer.Seal("tx", tx, 10*time.Minute)
 	if err != nil {
@@ -122,7 +129,8 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = "An unnamed application"
 	}
-	s.setCookie(w, cookie, 600)
+	// Outlives the 10-min tx and the fresh 10-min state sealed at consent.
+	s.setCookie(w, cookie, 1200)
 	h := w.Header()
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "frame-ancestors 'none'")

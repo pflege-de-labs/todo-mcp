@@ -19,7 +19,7 @@ func Verifier(cfg config.Config, kf jwt.Keyfunc) auth.TokenVerifier {
 	return func(_ context.Context, raw string, _ *http.Request) (*auth.TokenInfo, error) {
 		claims := jwt.MapClaims{}
 		if _, err := p.ParseWithClaims(raw, claims, kf); err != nil {
-			slog.Info("token rejected", "reason", err.Error())
+			slog.Debug("token rejected", "reason", err.Error())
 			return nil, auth.ErrInvalidToken
 		}
 		scp, _ := claims["scp"].(string)

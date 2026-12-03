@@ -11,7 +11,7 @@ var key32 = base64.StdEncoding.EncodeToString(make([]byte, 32))
 
 func env(over map[string]string) func(string) string {
 	m := map[string]string{
-		"BASE_URL": "https://mcp.example.com/", "TENANT_ID": "t", "CLIENT_ID": "c",
+		"BASE_URL": "https://mcp.example.com", "TENANT_ID": "t", "CLIENT_ID": "c",
 		"CLIENT_SECRET": "s", "STATE_KEY": key32,
 	}
 	for k, v := range over {
@@ -56,6 +56,14 @@ func TestLoadRejects(t *testing.T) {
 		{"http remote", "BASE_URL", "http://example.com"},
 		{"http localhost.evil", "BASE_URL", "http://localhost.evil.com"},
 		{"no host", "BASE_URL", "https://"},
+		{"userinfo", "BASE_URL", "https://u:p@mcp.example.com"},
+		{"query", "BASE_URL", "https://mcp.example.com?a=b"},
+		{"fragment", "BASE_URL", "https://mcp.example.com#x"},
+		{"path", "BASE_URL", "https://mcp.example.com/mcp"},
+		{"trailing slash", "BASE_URL", "https://mcp.example.com/"},
+		{"uppercase host", "BASE_URL", "https://MCP.example.com"},
+		{"port 443", "BASE_URL", "https://mcp.example.com:443"},
+		{"port 80", "BASE_URL", "http://localhost:80"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -80,5 +88,11 @@ func TestLoadAllowlistOverride(t *testing.T) {
 	}
 	if want := []string{"https://a.example/cb", "http://localhost:*"}; !reflect.DeepEqual(c.AllowedRedirects, want) {
 		t.Fatalf("got %v", c.AllowedRedirects)
+	}
+}
+
+func TestLoadStateKeyTrimsWhitespace(t *testing.T) {
+	if _, err := Load(env(map[string]string{"STATE_KEY": key32 + "\n"})); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ type tokenEnv struct {
 	seen   url.Values
 	status int
 	body   string
+	ids    map[string]string
 }
 
 func newTokenEnv(t *testing.T) *tokenEnv {
@@ -48,6 +50,22 @@ func newTokenEnv(t *testing.T) *tokenEnv {
 	e.mux = http.NewServeMux()
 	NewServer(cfg, e.s, a, e.entra.Client(), m).Register(e.mux)
 	return e
+}
+
+// cid returns a stable sealed client_id per name, as DCR would issue.
+func (e *tokenEnv) cid(t *testing.T, name string) string {
+	t.Helper()
+	if e.ids == nil {
+		e.ids = map[string]string{}
+	}
+	if e.ids[name] == "" {
+		id, err := e.s.Seal("client", client{Name: name}, time.Hour)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.ids[name] = id
+	}
+	return e.ids[name]
 }
 
 func (e *tokenEnv) code(t *testing.T, cid string, ttl time.Duration) string {
@@ -82,7 +100,7 @@ func errCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 
 func TestTokenAuthorizationCode(t *testing.T) {
 	e := newTokenEnv(t)
-	rec := e.post(e.codeForm(e.code(t, "c1", time.Minute), "c1"))
+	rec := e.post(e.codeForm(e.code(t, e.cid(t, "c1"), time.Minute), e.cid(t, "c1")))
 	if rec.Code != 200 {
 		t.Fatalf("code %d: %s", rec.Code, rec.Body)
 	}
@@ -106,10 +124,10 @@ func TestTokenAuthorizationCode(t *testing.T) {
 		t.Fatalf("resp %s", rec.Body)
 	}
 	var rt rtData
-	if err := e.s.Open("rt", r.RefreshToken, &rt); err != nil || rt.RT != "RT1" || rt.ClientHash != s256("c1") {
+	if err := e.s.Open("rt", r.RefreshToken, &rt); err != nil || rt.RT != "RT1" || rt.ClientHash != s256(e.cid(t, "c1")) {
 		t.Fatalf("rt %v %+v", err, rt)
 	}
-	rec = e.post(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {r.RefreshToken}, "client_id": {"c1"}})
+	rec = e.post(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {r.RefreshToken}, "client_id": {e.cid(t, "c1")}})
 	if rec.Code != 200 || e.seen.Get("refresh_token") != "RT1" || e.seen.Has("resource") {
 		t.Fatalf("refresh %d %v", rec.Code, e.seen)
 	}
@@ -117,26 +135,26 @@ func TestTokenAuthorizationCode(t *testing.T) {
 
 func TestTokenRejects(t *testing.T) {
 	e := newTokenEnv(t)
-	rt, _ := e.s.Seal("rt", rtData{ClientHash: s256("c1"), RT: "x"}, time.Hour)
+	rt, _ := e.s.Seal("rt", rtData{ClientHash: s256(e.cid(t, "c1")), RT: "x"}, time.Hour)
 	for name, f := range map[string]url.Values{
 		"wrong verifier": func() url.Values {
-			f := e.codeForm(e.code(t, "c1", time.Minute), "c1")
+			f := e.codeForm(e.code(t, e.cid(t, "c1"), time.Minute), e.cid(t, "c1"))
 			f.Set("code_verifier", strings.Repeat("a", 43))
 			return f
 		}(),
 		"short verifier": func() url.Values {
-			f := e.codeForm(e.code(t, "c1", time.Minute), "c1")
+			f := e.codeForm(e.code(t, e.cid(t, "c1"), time.Minute), e.cid(t, "c1"))
 			f.Set("code_verifier", "short")
 			return f
 		}(),
-		"other client": e.codeForm(e.code(t, "c1", time.Minute), "c2"),
+		"other client": e.codeForm(e.code(t, e.cid(t, "c1"), time.Minute), e.cid(t, "c2")),
 		"other redirect": func() url.Values {
-			f := e.codeForm(e.code(t, "c1", time.Minute), "c1")
+			f := e.codeForm(e.code(t, e.cid(t, "c1"), time.Minute), e.cid(t, "c1"))
 			f.Set("redirect_uri", "http://localhost:1/other")
 			return f
 		}(),
-		"expired":         e.codeForm(e.code(t, "c1", -time.Minute), "c1"),
-		"rt other client": {"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"c2"}},
+		"expired":         e.codeForm(e.code(t, e.cid(t, "c1"), -time.Minute), e.cid(t, "c1")),
+		"rt other client": {"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {e.cid(t, "c2")}},
 	} {
 		e.seen = nil
 		rec := e.post(f)
@@ -152,8 +170,8 @@ func TestTokenRejects(t *testing.T) {
 func TestTokenEntraInvalidGrant(t *testing.T) {
 	e := newTokenEnv(t)
 	e.status, e.body = 400, `{"error":"invalid_grant","error_description":"AADSTS70000 secret detail"}`
-	rt, _ := e.s.Seal("rt", rtData{ClientHash: s256("c1"), RT: "x"}, time.Hour)
-	rec := e.post(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"c1"}})
+	rt, _ := e.s.Seal("rt", rtData{ClientHash: s256(e.cid(t, "c1")), RT: "x"}, time.Hour)
+	rec := e.post(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {e.cid(t, "c1")}})
 	if rec.Code != 400 || errCode(t, rec) != "invalid_grant" ||
 		!strings.Contains(rec.Body.String(), "Microsoft token request failed: invalid_grant") ||
 		strings.Contains(rec.Body.String(), "AADSTS") {
@@ -161,10 +179,48 @@ func TestTokenEntraInvalidGrant(t *testing.T) {
 	}
 }
 
+func TestTokenUnknownClient(t *testing.T) {
+	e := newTokenEnv(t)
+	other, _ := NewSealer(bytes.Repeat([]byte{1}, 32))
+	foreign, _ := other.Seal("client", client{}, time.Hour)
+	expired, _ := e.s.Seal("client", client{}, -time.Minute)
+	for name, id := range map[string]string{"foreign": foreign, "expired": expired, "plain": "c1"} {
+		rec := e.post(e.codeForm(e.code(t, id, time.Minute), id))
+		if rec.Code != 401 || errCode(t, rec) != "invalid_client" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestTokenEntraErrorClasses(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status     int
+		body       string
+		wantStatus int
+		wantErr    string
+	}{
+		"interaction_required": {400, `{"error":"interaction_required"}`, 400, "invalid_grant"},
+		"throttled":            {429, `{"error":"x"}`, 503, "temporarily_unavailable"},
+		"upstream 5xx":         {502, `bad gateway`, 503, "temporarily_unavailable"},
+		"invalid_client":       {401, `{"error":"invalid_client"}`, 500, "server_error"},
+		"unauthorized_client":  {400, `{"error":"unauthorized_client"}`, 500, "server_error"},
+		"garbage":              {200, `not json`, 500, "server_error"},
+		"empty access token":   {200, `{"access_token":""}`, 500, "server_error"},
+	} {
+		e := newTokenEnv(t)
+		e.status, e.body = tc.status, tc.body
+		c := e.cid(t, "c1")
+		rec := e.post(e.codeForm(e.code(t, c, time.Minute), c))
+		if rec.Code != tc.wantStatus || errCode(t, rec) != tc.wantErr {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestTokenEntraDown(t *testing.T) {
 	e := newTokenEnv(t)
 	e.entra.Close()
-	rec := e.post(e.codeForm(e.code(t, "c1", time.Minute), "c1"))
+	rec := e.post(e.codeForm(e.code(t, e.cid(t, "c1"), time.Minute), e.cid(t, "c1")))
 	if rec.Code != 500 || errCode(t, rec) != "server_error" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
@@ -172,7 +228,7 @@ func TestTokenEntraDown(t *testing.T) {
 
 func TestTokenBadRequests(t *testing.T) {
 	e := newTokenEnv(t)
-	rec := e.post(url.Values{"grant_type": {"password"}})
+	rec := e.post(url.Values{"grant_type": {"password"}, "client_id": {e.cid(t, "c1")}})
 	if rec.Code != 400 || errCode(t, rec) != "unsupported_grant_type" {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}

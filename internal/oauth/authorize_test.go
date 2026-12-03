@@ -127,7 +127,7 @@ func TestConsentPageEscapesClientName(t *testing.T) {
 		t.Errorf("headers %v", h)
 	}
 	c := cookieOf(t, rec)
-	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || c.MaxAge != 600 {
+	if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || c.MaxAge != 1200 {
 		t.Errorf("cookie %+v", c)
 	}
 }

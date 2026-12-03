@@ -33,13 +33,24 @@ func Load(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%s is required", k)
 		}
 	}
-	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || u.Host == "" || !(u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "localhost")) {
 		return Config{}, fmt.Errorf("BASE_URL must be an https URL (http only for localhost)")
 	}
+	switch {
+	case u.User != nil:
+		return Config{}, fmt.Errorf("BASE_URL must not contain userinfo")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(c.BaseURL, "#"):
+		return Config{}, fmt.Errorf("BASE_URL must not contain a query or fragment")
+	case u.Path != "" || u.RawPath != "":
+		return Config{}, fmt.Errorf("BASE_URL must not contain a path")
+	case u.Host != strings.ToLower(u.Host):
+		return Config{}, fmt.Errorf("BASE_URL host must be lowercase")
+	case (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80"):
+		return Config{}, fmt.Errorf("BASE_URL must not include the default port")
+	}
 
-	raw := getenv("STATE_KEY")
+	raw := strings.TrimSpace(getenv("STATE_KEY"))
 	if raw == "" {
 		return Config{}, fmt.Errorf("STATE_KEY is required")
 	}

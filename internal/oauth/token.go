@@ -18,6 +18,16 @@ type rtData struct{ ClientHash, RT string }
 
 var pkceVerifier = regexp.MustCompile(`^[A-Za-z0-9._~-]{43,128}$`)
 
+// grantErrors are Entra errors caused by the user's grant, not by our configuration.
+var grantErrors = map[string]bool{"invalid_grant": true, "interaction_required": true, "consent_required": true, "login_required": true}
+
+func trunc(v string) string {
+	if len(v) > 256 {
+		return v[:256]
+	}
+	return v
+}
+
 func eq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +45,12 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
-	slog.Info("token", "grant_type", f.Get("grant_type"), "resource", f.Get("resource"), "scope", f.Get("scope"))
+	slog.Info("token", "grant_type", f.Get("grant_type"), "resource", trunc(f.Get("resource")), "scope", trunc(f.Get("scope")))
+	var c client
+	if err := s.sealer.Open("client", f.Get("client_id"), &c); err != nil {
+		fail(401, "invalid_client", "unknown or expired client_id")
+		return
+	}
 	hash := s256(f.Get("client_id"))
 	switch f.Get("grant_type") {
 	case "authorization_code":
@@ -105,7 +120,14 @@ func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash s
 	if res.StatusCode != 200 || derr != nil || t.AccessToken == "" {
 		slog.Warn("entra token", "status", res.StatusCode, "error", t.Error, "desc", t.Desc, "decode_err", derr)
 		s.m.OAuth(ctx, "token", "entra_error")
-		oauthErr(w, 400, "invalid_grant", "Microsoft token request failed: "+t.Error)
+		switch {
+		case res.StatusCode == 400 && derr == nil && grantErrors[t.Error]:
+			oauthErr(w, 400, "invalid_grant", "Microsoft token request failed: "+t.Error)
+		case res.StatusCode == 429 || res.StatusCode >= 500:
+			oauthErr(w, 503, "temporarily_unavailable", "Microsoft is unavailable, retry later")
+		default:
+			oauthErr(w, 500, "server_error", "Microsoft token request failed")
+		}
 		return
 	}
 	resp := map[string]any{"access_token": t.AccessToken, "token_type": "Bearer", "expires_in": t.ExpiresIn, "scope": "access"}

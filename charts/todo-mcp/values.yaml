@@ -20,6 +20,11 @@ config:
 # Existing Secret with keys CLIENT_SECRET and STATE_KEY (required).
 existingSecret: ""
 
+# Must exceed preStopSleepSeconds plus the server's 60 s shutdown timeout.
+terminationGracePeriodSeconds: 75
+# Lets endpoint removal propagate before SIGTERM; 0 disables the preStop hook.
+preStopSleepSeconds: 5
+
 service:
   port: 80
 

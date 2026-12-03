@@ -34,7 +34,7 @@ func main() {
 
 func newServer(addr string, h http.Handler) *http.Server {
 	// WriteTimeout outlasts the 55 s per-request deadline on /mcp.
-	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 65 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
@@ -43,7 +43,9 @@ func run(ctx context.Context, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	a, err := app.New(ctx, cfg, &http.Client{Timeout: 30 * time.Second}, version)
+	a, err := app.New(ctx, cfg, &http.Client{Timeout: 30 * time.Second,
+		// Never replay secrets or tokens to a redirect target.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, version)
 	if err != nil {
 		return err
 	}
@@ -62,7 +64,7 @@ func run(ctx context.Context, getenv func(string) string) error {
 	case err = <-errc:
 	case <-ctx.Done():
 	}
-	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	sctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	for _, s := range servers {
 		err = errors.Join(err, s.Shutdown(sctx))

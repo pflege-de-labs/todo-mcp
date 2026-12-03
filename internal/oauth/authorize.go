@@ -10,10 +10,17 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 )
 
-const cookieName = "__Host-todo_tx"
+const (
+	cookieName = "__Host-todo_tx"
+	maxState   = 512
+	maxForm    = 16 << 10
+)
+
+var b64url = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 // authTx is the sealed authorization transaction; it never holds the client_id itself (URL length).
 type authTx struct {
@@ -22,9 +29,9 @@ type authTx struct {
 	EntraVerifier                                         string `json:",omitempty"`
 }
 
+// codeData is kept minimal because the sealed code travels in a length-limited redirect URL.
 type codeData struct {
-	Tx        authTx
-	EntraCode string
+	ClientHash, RedirectURI, Challenge, EntraVerifier, EntraCode string
 }
 
 //go:embed consent.html
@@ -94,8 +101,12 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		fail("unsupported_response_type", "only code is supported")
 		return
 	}
-	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
+	if len(q.Get("code_challenge")) != 43 || !b64url.MatchString(q.Get("code_challenge")) || q.Get("code_challenge_method") != "S256" {
 		fail("invalid_request", "PKCE with S256 required")
+		return
+	}
+	if len(q.Get("state")) > maxState {
+		fail("invalid_request", "state too long")
 		return
 	}
 	slog.Info("authorize", "client_name", c.Name, "scope", q.Get("scope"), "resource", q.Get("resource"))
@@ -116,7 +127,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Referrer-Policy", "same-origin")
 	s.m.OAuth(r.Context(), "authorize", "ok")
 	_ = consentPage.Execute(w, map[string]string{"Name": name, "Host": ruURL.Host, "Tx": sealed})
 }
@@ -127,6 +138,7 @@ func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, "consent", "bad_origin", 403, "forbidden")
 		return
 	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxForm)
 	var tx authTx
 	if err := s.sealer.Open("tx", r.PostFormValue("tx"), &tx); err != nil {
 		s.page(w, r, "consent", "expired", 400, "login request expired, start again")
@@ -173,8 +185,13 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.redirectErr(w, r, "callback", tx.RedirectURI, tx.State, "access_denied", "Microsoft sign-in was not completed")
 		return
 	}
+	if q.Get("code") == "" {
+		s.redirectErr(w, r, "callback", tx.RedirectURI, tx.State, "invalid_request", "no authorization code from Microsoft")
+		return
+	}
 	// Entra exchange is deferred to /token so Entra enforces single use of the code.
-	code, err := s.sealer.Seal("code", codeData{Tx: tx, EntraCode: q.Get("code")}, 5*time.Minute)
+	code, err := s.sealer.Seal("code", codeData{ClientHash: tx.ClientHash, RedirectURI: tx.RedirectURI,
+		Challenge: tx.Challenge, EntraVerifier: tx.EntraVerifier, EntraCode: q.Get("code")}, 5*time.Minute)
 	u, perr := url.Parse(tx.RedirectURI)
 	if err != nil || perr != nil {
 		s.redirectErr(w, r, "callback", tx.RedirectURI, tx.State, "server_error", "cannot issue code")

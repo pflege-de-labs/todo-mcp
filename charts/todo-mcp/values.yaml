@@ -1,0 +1,40 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/pflege-de-labs/todo-mcp
+  # Defaults to the chart appVersion.
+  tag: ""
+
+nameOverride: ""
+fullnameOverride: ""
+
+config:
+  # Public https URL clients reach the server at (required).
+  baseURL: ""
+  # Entra tenant and app registration (required).
+  tenantID: ""
+  clientID: ""
+  # Empty uses the server default allowlist.
+  allowedRedirectURIs: []
+
+# Existing Secret with keys CLIENT_SECRET and STATE_KEY (required).
+existingSecret: ""
+
+service:
+  port: 80
+
+metrics:
+  serviceMonitor:
+    enabled: false
+
+podDisruptionBudget:
+  minAvailable: 1
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podLabels: {}
+
+extraObjects: {}

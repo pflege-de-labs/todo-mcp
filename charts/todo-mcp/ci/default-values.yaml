@@ -1,0 +1,16 @@
+config:
+  baseURL: https://todo-mcp.example.com
+  tenantID: 00000000-0000-0000-0000-000000000000
+  clientID: 11111111-1111-1111-1111-111111111111
+existingSecret: todo-mcp
+metrics:
+  serviceMonitor:
+    enabled: true
+extraObjects:
+  example-configmap:
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: "{{ include \"todo-mcp.fullname\" . }}-extra"
+    data:
+      hello: world

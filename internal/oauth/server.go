@@ -30,6 +30,9 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.Handle("GET /.well-known/oauth-protected-resource", s.m.Route("prm", prm))
 	mux.Handle("GET /.well-known/oauth-protected-resource/mcp", s.m.Route("prm", prm))
 	mux.Handle("GET /.well-known/oauth-authorization-server", s.m.Route("as_metadata", http.HandlerFunc(s.asMetadata)))
+	mux.Handle("GET /authorize", s.m.Route("authorize", http.HandlerFunc(s.authorize)))
+	mux.Handle("POST /authorize", s.m.Route("consent", http.HandlerFunc(s.consent)))
+	mux.Handle("GET /oauth/callback", s.m.Route("callback", http.HandlerFunc(s.callback)))
 	mux.Handle("POST /register", s.m.Route("register", http.HandlerFunc(s.register)))
 }
 

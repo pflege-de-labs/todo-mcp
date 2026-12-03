@@ -1,0 +1,192 @@
+package oauth
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/base64"
+	"html/template"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"time"
+)
+
+const cookieName = "__Host-todo_tx"
+
+// authTx is the sealed authorization transaction; it never holds the client_id itself (URL length).
+type authTx struct {
+	ClientHash, ClientName, RedirectURI, State, Challenge string
+	CookieHash                                            string
+	EntraVerifier                                         string `json:",omitempty"`
+}
+
+type codeData struct {
+	Tx        authTx
+	EntraCode string
+}
+
+//go:embed consent.html
+var consentSrc string
+
+var consentPage = template.Must(template.New("consent").Parse(consentSrc))
+
+func s256(v string) string {
+	h := sha256.Sum256([]byte(v))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+func (s *Server) setCookie(w http.ResponseWriter, val string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: val, Path: "/", MaxAge: maxAge,
+		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+}
+
+// browserBound checks the request cookie against the hash sealed in the transaction.
+func browserBound(r *http.Request, hash string) bool {
+	c, err := r.Cookie(cookieName)
+	return err == nil && subtle.ConstantTimeCompare([]byte(s256(c.Value)), []byte(hash)) == 1
+}
+
+func (s *Server) page(w http.ResponseWriter, r *http.Request, endpoint, outcome string, status int, msg string) {
+	s.m.OAuth(r.Context(), endpoint, outcome)
+	http.Error(w, msg, status)
+}
+
+func (s *Server) redirectErr(w http.ResponseWriter, r *http.Request, endpoint, ru, state, code, desc string) {
+	s.m.OAuth(r.Context(), endpoint, code)
+	u, err := url.Parse(ru)
+	if err != nil {
+		http.Error(w, "invalid redirect_uri", http.StatusBadRequest)
+		return
+	}
+	q := u.Query()
+	q.Set("error", code)
+	q.Set("error_description", desc)
+	q.Set("iss", s.cfg.BaseURL)
+	if state != "" {
+		q.Set("state", state)
+	}
+	u.RawQuery = q.Encode()
+	http.Redirect(w, r, u.String(), http.StatusFound)
+}
+
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var c client
+	if err := s.sealer.Open("client", q.Get("client_id"), &c); err != nil {
+		s.page(w, r, "authorize", "invalid_client", 400, "unknown client_id")
+		return
+	}
+	ru := q.Get("redirect_uri")
+	// Registrations outlive allowlist changes, so both checks are needed.
+	if !RedirectMatches(c.RedirectURIs, ru) || !s.allowlist.Allowed(ru) {
+		s.page(w, r, "authorize", "invalid_redirect_uri", 400, "redirect_uri not allowed for this client")
+		return
+	}
+	ruURL, err := url.Parse(ru)
+	if err != nil {
+		s.page(w, r, "authorize", "invalid_redirect_uri", 400, "invalid redirect_uri")
+		return
+	}
+	fail := func(code, desc string) { s.redirectErr(w, r, "authorize", ru, q.Get("state"), code, desc) }
+	if q.Get("response_type") != "code" {
+		fail("unsupported_response_type", "only code is supported")
+		return
+	}
+	if q.Get("code_challenge") == "" || q.Get("code_challenge_method") != "S256" {
+		fail("invalid_request", "PKCE with S256 required")
+		return
+	}
+	slog.Info("authorize", "client_name", c.Name, "scope", q.Get("scope"), "resource", q.Get("resource"))
+	cookie := rand.Text()
+	tx := authTx{ClientHash: s256(q.Get("client_id")), ClientName: c.Name, RedirectURI: ru,
+		State: q.Get("state"), Challenge: q.Get("code_challenge"), CookieHash: s256(cookie)}
+	sealed, err := s.sealer.Seal("tx", tx, 10*time.Minute)
+	if err != nil {
+		fail("server_error", "cannot start authorization")
+		return
+	}
+	name := c.Name
+	if name == "" {
+		name = "An unnamed application"
+	}
+	s.setCookie(w, cookie, 600)
+	h := w.Header()
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	s.m.OAuth(r.Context(), "authorize", "ok")
+	_ = consentPage.Execute(w, map[string]string{"Name": name, "Host": ruURL.Host, "Tx": sealed})
+}
+
+func (s *Server) consent(w http.ResponseWriter, r *http.Request) {
+	base, err := url.Parse(s.cfg.BaseURL)
+	if err != nil || r.Header.Get("Origin") != base.Scheme+"://"+base.Host {
+		s.page(w, r, "consent", "bad_origin", 403, "forbidden")
+		return
+	}
+	var tx authTx
+	if err := s.sealer.Open("tx", r.PostFormValue("tx"), &tx); err != nil {
+		s.page(w, r, "consent", "expired", 400, "login request expired, start again")
+		return
+	}
+	if !browserBound(r, tx.CookieHash) {
+		s.page(w, r, "consent", "no_cookie", 400, "browser session missing, start again")
+		return
+	}
+	tx.EntraVerifier = rand.Text() + rand.Text()
+	state, err := s.sealer.Seal("state", tx, 10*time.Minute)
+	if err != nil {
+		s.redirectErr(w, r, "consent", tx.RedirectURI, tx.State, "server_error", "cannot continue authorization")
+		return
+	}
+	q := url.Values{
+		"client_id":             {s.cfg.ClientID},
+		"response_type":         {"code"},
+		"redirect_uri":          {s.cfg.BaseURL + "/oauth/callback"},
+		"response_mode":         {"query"},
+		"scope":                 {s.cfg.APIScope() + " offline_access openid"},
+		"state":                 {state},
+		"code_challenge":        {s256(tx.EntraVerifier)},
+		"code_challenge_method": {"S256"},
+	}
+	s.m.OAuth(r.Context(), "consent", "ok")
+	http.Redirect(w, r, s.cfg.EntraEndpoint("authorize")+"?"+q.Encode(), http.StatusFound)
+}
+
+func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var tx authTx
+	if err := s.sealer.Open("state", q.Get("state"), &tx); err != nil {
+		s.page(w, r, "callback", "expired", 400, "login request expired, start again")
+		return
+	}
+	if !browserBound(r, tx.CookieHash) {
+		s.page(w, r, "callback", "no_cookie", 400, "browser session missing, start again")
+		return
+	}
+	s.setCookie(w, "", -1)
+	if e := q.Get("error"); e != "" {
+		slog.Warn("entra error", "error", e, "description", q.Get("error_description"))
+		s.redirectErr(w, r, "callback", tx.RedirectURI, tx.State, "access_denied", "Microsoft sign-in was not completed")
+		return
+	}
+	// Entra exchange is deferred to /token so Entra enforces single use of the code.
+	code, err := s.sealer.Seal("code", codeData{Tx: tx, EntraCode: q.Get("code")}, 5*time.Minute)
+	u, perr := url.Parse(tx.RedirectURI)
+	if err != nil || perr != nil {
+		s.redirectErr(w, r, "callback", tx.RedirectURI, tx.State, "server_error", "cannot issue code")
+		return
+	}
+	rq := u.Query()
+	rq.Set("code", code)
+	rq.Set("iss", s.cfg.BaseURL)
+	if tx.State != "" {
+		rq.Set("state", tx.State)
+	}
+	u.RawQuery = rq.Encode()
+	s.m.OAuth(r.Context(), "callback", "ok")
+	http.Redirect(w, r, u.String(), http.StatusFound)
+}

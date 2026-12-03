@@ -36,7 +36,7 @@ func TestErrorMessage(t *testing.T) {
 }
 
 func TestRetryDelay(t *testing.T) {
-	for in, want := range map[string]time.Duration{"3": 3 * time.Second, "": time.Second, "x": time.Second, "-1": time.Second, "120": 10 * time.Second} {
+	for in, want := range map[string]time.Duration{"3": 3 * time.Second, "": time.Second, "x": time.Second, "-1": time.Second, "120": 10 * time.Second, "Inf": time.Second, "1e30": 10 * time.Second} {
 		if got := RetryDelay(in); got != want {
 			t.Errorf("%q: %v", in, got)
 		}
@@ -65,7 +65,7 @@ func newClient(t *testing.T, h func(n int, w http.ResponseWriter, r *http.Reques
 func TestRetriesOnce429(t *testing.T) {
 	c, f := newClient(t, func(n int, w http.ResponseWriter, r *http.Request) {
 		if n == 1 {
-			w.Header().Set("Retry-After", "0")
+			w.Header().Set("Retry-After", "7")
 			w.WriteHeader(429)
 			return
 		}
@@ -74,8 +74,10 @@ func TestRetriesOnce429(t *testing.T) {
 		}
 		w.Write([]byte(`{"ok":1}`))
 	})
+	var slept time.Duration
+	c.sleep = func(_ context.Context, d time.Duration) error { slept = d; return nil }
 	var out struct{ OK int }
-	if err := c.Do(t.Context(), "GET", "/me", nil, &out); err != nil || out.OK != 1 || f.calls != 2 || f.auth[0] != "Bearer test-token" {
+	if err := c.Do(t.Context(), "GET", "/me", nil, &out); err != nil || out.OK != 1 || f.calls != 2 || f.auth[0] != "Bearer test-token" || slept != 7*time.Second {
 		t.Fatalf("%v %+v %d", err, out, f.calls)
 	}
 }
@@ -90,12 +92,11 @@ func TestGivesUpAfterSecond429(t *testing.T) {
 }
 
 func TestSleepHonoursCancel(t *testing.T) {
-	c, _ := newClient(t, func(_ int, w http.ResponseWriter, _ *http.Request) { w.WriteHeader(429) })
-	c.sleep = sleepCtx
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := c.Do(ctx, "GET", "/me", nil, nil); err == nil {
-		t.Fatal("expected error")
+	start := time.Now()
+	if err := sleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) || time.Since(start) > time.Second {
+		t.Fatalf("%v", err)
 	}
 }
 

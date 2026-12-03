@@ -1,12 +1,15 @@
 package graph
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/pflege-de-labs/todo-mcp/internal/config"
 	"github.com/pflege-de-labs/todo-mcp/internal/telemetry"
@@ -33,15 +36,18 @@ func TestOBOCachesAndCollapses(t *testing.T) {
 		w.Write([]byte(`{"access_token":"g-` + f.Get("assertion") + `","expires_in":` + itoa(expires) + `}`))
 	})
 	var wg sync.WaitGroup
+	gate := make(chan struct{})
 	for range 10 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			<-gate
 			if tok, err := o.Token(t.Context(), "A"); err != nil || tok != "g-A" {
 				t.Errorf("%q %v", tok, err)
 			}
 		}()
 	}
+	close(gate)
 	wg.Wait()
 	if hits.Load() != 1 {
 		t.Fatalf("hits %d", hits.Load())
@@ -50,7 +56,9 @@ func TestOBOCachesAndCollapses(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatal("cache miss")
 	}
-	o.Token(t.Context(), "B")
+	if tok, _ := o.Token(t.Context(), "B"); tok != "g-B" {
+		t.Fatalf("got %q", tok)
+	}
 	if hits.Load() != 2 {
 		t.Fatal("different assertion must hit")
 	}
@@ -69,6 +77,25 @@ func TestOBOError(t *testing.T) {
 	})
 	_, err := o.Token(t.Context(), "SECRET-ASSERTION")
 	if err == nil || !strings.Contains(err.Error(), "invalid_grant") || strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "AADSTS") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestOBOHungEntraReturnsOnCallerDeadline(t *testing.T) {
+	release := make(chan struct{})
+	o := newOBO(t, func(http.ResponseWriter, *http.Request) { <-release })
+	defer close(release)
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := o.Token(ctx, "A"); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 2*time.Second {
+		t.Fatalf("%v after %v", err, time.Since(start))
+	}
+}
+
+func TestOBOErrorWithoutCode(t *testing.T) {
+	o := newOBO(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(502) })
+	if _, err := o.Token(t.Context(), "A"); err == nil || !strings.Contains(err.Error(), "http_502") {
 		t.Fatalf("%v", err)
 	}
 }

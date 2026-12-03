@@ -52,11 +52,10 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 func RetryDelay(retryAfter string) time.Duration {
 	s, err := strconv.ParseFloat(retryAfter, 64)
-	d := time.Second
-	if err == nil && s >= 0 {
-		d = time.Duration(s * float64(time.Second))
+	if err != nil || s < 0 || s != s {
+		return time.Second
 	}
-	return min(d, maxRetry)
+	return time.Duration(min(s, maxRetry.Seconds()) * float64(time.Second))
 }
 
 func ErrorMessage(status int, graphMsg, retryAfter string) string {

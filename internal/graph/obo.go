@@ -46,17 +46,24 @@ func (o *OBO) Token(ctx context.Context, assertion string) (string, error) {
 	if t, ok := o.lookup(key); ok {
 		return t, nil
 	}
-	// The shared call must outlive one caller's cancellation.
-	v, err, _ := o.sf.Do(key, func() (any, error) {
+	// The shared call outlives one caller's cancel but is bounded so a hung Entra cannot pin everyone.
+	ch := o.sf.DoChan(key, func() (any, error) {
 		if t, ok := o.lookup(key); ok {
 			return t, nil
 		}
-		return o.exchange(context.WithoutCancel(ctx), key, assertion)
+		xctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		return o.exchange(xctx, key, assertion)
 	})
-	if err != nil {
-		return "", err
+	select {
+	case r := <-ch:
+		if r.Err != nil {
+			return "", r.Err
+		}
+		return r.Val.(string), nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
-	return v.(string), nil
 }
 
 func (o *OBO) lookup(key string) (string, bool) {
@@ -97,6 +104,9 @@ func (o *OBO) exchange(ctx context.Context, key, assertion string) (string, erro
 	}
 	derr := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&t)
 	if res.StatusCode != 200 || derr != nil || t.AccessToken == "" {
+		if t.Error == "" {
+			t.Error = fmt.Sprintf("http_%d", res.StatusCode)
+		}
 		slog.Warn("obo", "status", res.StatusCode, "error", t.Error, "desc", t.Desc, "decode_err", derr)
 		return "", fmt.Errorf("could not get a Microsoft Graph token (%s)", t.Error)
 	}

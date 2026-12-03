@@ -51,7 +51,7 @@ signing in with their normal company login. The server is rewritten in Go, the h
 | **B** | **Stateless OAuth proxy: server offers DCR/authorize/token, delegates login to Entra, keeps all transient state in encrypted values, hands out Entra tokens, OBO per request** | ~500 lines of security-sensitive code; no storage | **Chosen** |
 | C | Full authorization server issuing own tokens, Entra refresh tokens stored encrypted in Postgres/Redis | Revocation, audit; but a database and a store of high-value secrets | Rejected: no need for revocation beyond Entra |
 
-The spike in `spike/` (see `spike/SPIKE.md`) proved B end to end with Claude Code CLI 2.1.335 against the real
+The spike in `spike/` (see `docs/spike.md`) proved B end to end with Claude Code CLI 2.1.335 against the real
 tenant: DCR, consent, Entra login, token, OBO, Graph.
 
 ## Decided by the user

@@ -17,7 +17,7 @@ and for the end-to-end test against a fake Entra and Graph.
 OpenTelemetry metrics SDK + `go.opentelemetry.io/otel/exporters/prometheus`, Helm, Argo CD, Crossplane XR.
 
 **Spec:** `docs/superpowers/specs/2026-12-03-go-http-port-design.md`. Reference implementation of the
-proven flow: `spike/main.go`. Node behaviour to mirror: `src/graph.ts`, `test/graph.test.ts`.
+proven flow: `the spike (git history, commit 365da58)`. Node behaviour to mirror: `src/graph.ts`, `test/graph.test.ts`.
 
 **Scope note:** the spec puts "the Graph client" in milestone 2. This plan ports `src/graph.ts` in full here
 (Task 6), because `todo_list_lists` needs paging and error mapping anyway; milestone 2 then only ports tools.
@@ -104,7 +104,7 @@ proven flow: `spike/main.go`. Node behaviour to mirror: `src/graph.ts`, `test/gr
   - `TestAllowed`: `http://localhost:49311/callback` ✓, `http://127.0.0.1:1/x` ✓, `https://claude.ai/api/mcp/auth_callback` ✓, `https://claude.ai/api/mcp/auth_callback/x` ✗, `https://evil.example/cb` ✗, `http://localhost.evil.example/cb` ✗, `http://192.168.1.1/cb` ✗, `http://localhost:1/cb#frag` ✗, `javascript:alert(1)` ✗.
   - `TestRedirectMatches`: registered `http://localhost:49311/callback` matches `http://localhost:5000/callback`, not `http://localhost:5000/other` or `http://127.0.0.1:5000/callback`; https exact only.
 - [ ] **Step 2:** `go test ./internal/oauth/` → FAIL.
-- [ ] **Step 3:** Implement. Start from `seal`/`unseal`/`allowedRedirect`/`redirectMatches` in `spike/main.go`.
+- [ ] **Step 3:** Implement. Start from `seal`/`unseal`/`allowedRedirect`/`redirectMatches` in `the spike (git history, commit 365da58)`.
 - [ ] **Step 4:** `go test ./internal/oauth/` → PASS.
 - [ ] **Step 5:** Commit `feat(oauth): sealed state and redirect allowlist`.
 
@@ -228,7 +228,7 @@ Behaviour: `authorization_code`: unseal `code`, `ClientHash` of the form's `clie
   - `TestOBOError`: fake Entra 400 `invalid_grant` → error message contains `invalid_grant` and not the assertion.
   - Port each case of `test/graph.test.ts` to `client_test.go`: `TestErrorMessage`, `TestRetryDelay` (`"3"`→3 s, `""`→1 s, `"x"`→1 s, `"120"`→**10 s**), `TestRetriesOnce429`, `TestGivesUpAfterSecond429`, `TestMapsErrorBodyWithoutPayload`, `TestAllFollowsNextLinkToLimit`, `TestRefusesNonGraphNextLink`. Inject the sleep func so tests don't wait.
 - [ ] **Step 2:** `go test ./internal/...` → FAIL.
-- [ ] **Step 3:** Implement. `Verifier` from `spike/main.go`, with `jwt.WithValidMethods([]string{"RS256"})`, `WithIssuer`, `WithAudience`, `WithExpirationRequired`, `WithLeeway(time.Minute)`.
+- [ ] **Step 3:** Implement. `Verifier` from `the spike (git history, commit 365da58)`, with `jwt.WithValidMethods([]string{"RS256"})`, `WithIssuer`, `WithAudience`, `WithExpirationRequired`, `WithLeeway(time.Minute)`.
 - [ ] **Step 4:** `go test ./internal/...` → PASS.
 - [ ] **Step 5:** Commit `feat: validate Entra tokens, OBO and Graph client`.
 
@@ -365,4 +365,4 @@ All shared workflows are pinned to `pflege-de-labs/github-workflows@2cf5d3bd6cab
 - [ ] **Step 3 (user): claude.ai:** Settings → Connectors → add custom connector `https://mcp.todo.p4e.io/mcp`, connect, ask for lists. If it fails with `invalid_redirect_uri`, read the registered URI from the server log, add it to `config.allowedRedirectURIs` in cc-gitops, and retry.
 - [ ] **Step 4 (user): Refresh:** after 90 min, ask again in both clients. Expected: log lines `grant_type=refresh_token`, tool succeeds.
 - [ ] **Step 5 (user): WAF:** in CloudWatch, read the WAF metrics of the `todo-mcp` web ACL for counted rules during steps 2–4. For each counted rule, override or drop it in `waf.managedRuleGroups` (as privatebin did), in a cc-gitops PR. Record the result in `docs/` for the switch to block mode in milestone 2.
-- [ ] **Step 6:** Update `spike/SPIKE.md` "claude.ai — pending" with what claude.ai sent (client name, redirect URI, `resource`/`scope`). Commit `docs: record claude.ai findings`.
+- [ ] **Step 6:** Update `docs/spike.md` "claude.ai — pending" with what claude.ai sent (client name, redirect URI, `resource`/`scope`). Commit `docs: record claude.ai findings`.

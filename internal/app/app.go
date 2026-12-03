@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +16,7 @@ import (
 	"github.com/pflege-de-labs/todo-mcp/internal/telemetry"
 )
 
+// App holds the public handler, the metrics handler (METRICS_ADDR only) and a JWKS-loaded readiness check.
 type App struct {
 	Handler, Metrics http.Handler
 	Ready            func() bool
@@ -26,7 +28,11 @@ func New(ctx context.Context, cfg config.Config, hc *http.Client, version string
 	if err != nil {
 		return nil, err
 	}
-	kf, err := keyfunc.NewDefaultCtx(ctx, []string{cfg.JWKSURL()})
+	noErr := true // pod stays alive if Entra is briefly unreachable at start
+	kf, err := keyfunc.NewDefaultOverrideCtx(ctx, []string{cfg.JWKSURL()}, keyfunc.Override{
+		Client: hc, NoErrorReturnFirstHTTPReq: &noErr,
+		RefreshInterval: 5 * time.Minute, // default 1h would leave readiness stuck after a failed first fetch
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -45,7 +51,7 @@ func New(ctx context.Context, cfg config.Config, hc *http.Client, version string
 	srv := server.New(graph.NewOBO(cfg, hc, m), cfg.GraphURL, hc, m, version)
 	mcpH := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true})
-	mux.Handle("/mcp", m.Route("mcp", resource.Middleware(cfg, resource.Verifier(cfg, kf.Keyfunc))(mcpH)))
+	mux.Handle("/mcp", m.Route("mcp", resource.Middleware(cfg, resource.Verifier(cfg, kf.Keyfunc))(deadline(55*time.Second, mcpH))))
 
 	ready := func() bool {
 		keys, err := kf.Storage().KeyReadAll(context.Background())
@@ -58,4 +64,13 @@ func New(ctx context.Context, cfg config.Config, hc *http.Client, version string
 		}
 	})
 	return &App{Handler: mux, Metrics: metrics, Ready: ready}, nil
+}
+
+// deadline bounds the request context so a tool call ends before WriteTimeout; TimeoutHandler would break streaming.
+func deadline(d time.Duration, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), d)
+		defer cancel()
+		h.ServeHTTP(w, r.WithContext(ctx))
+	})
 }

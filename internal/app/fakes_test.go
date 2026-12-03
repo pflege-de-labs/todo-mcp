@@ -80,11 +80,14 @@ func (f *fakeEntra) authorize(t *testing.T, location string) (code, state string
 	if err != nil || u.Host != f.srv.Listener.Addr().String() {
 		t.Fatalf("consent did not redirect to fake entra: %q", location)
 	}
+	if got, want := u.Query().Get("scope"), "api://"+clientID+"/access offline_access openid"; got != want || u.Query().Has("resource") {
+		t.Fatalf("client scope/resource leaked to entra: %q resource=%v", got, u.Query().Has("resource"))
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.n++
 	code = fmt.Sprintf("entra-code-%d", f.n)
-	f.codes[code] = u.Query().Get("code_challenge")
+	f.codes[code] = u.Query().Get("code_challenge") + "|" + u.Query().Get("redirect_uri")
 	return code, u.Query().Get("state")
 }
 
@@ -104,10 +107,11 @@ func (f *fakeEntra) token(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{"expires_in": 3600}
 	switch form.Get("grant_type") {
 	case "authorization_code":
-		chal, ok := f.codes[form.Get("code")]
+		rec, ok := f.codes[form.Get("code")]
 		delete(f.codes, form.Get("code")) // single use
+		chal, redirect, _ := strings.Cut(rec, "|")
 		sum := sha256.Sum256([]byte(form.Get("code_verifier")))
-		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != chal {
+		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != chal || form.Get("redirect_uri") != redirect {
 			bad("invalid_grant")
 			return
 		}
@@ -120,7 +124,8 @@ func (f *fakeEntra) token(w http.ResponseWriter, r *http.Request) {
 		}
 		out["access_token"] = f.issue()
 	case "urn:ietf:params:oauth:grant-type:jwt-bearer":
-		if !f.accessToks[form.Get("assertion")] {
+		if !f.accessToks[form.Get("assertion")] || form.Get("requested_token_use") != "on_behalf_of" ||
+			form.Get("scope") != "https://graph.microsoft.com/Tasks.ReadWrite" {
 			bad("invalid_grant")
 			return
 		}

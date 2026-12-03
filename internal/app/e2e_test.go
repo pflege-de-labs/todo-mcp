@@ -54,7 +54,7 @@ func do(h http.Handler, method, target string, hdr map[string]string, form url.V
 }
 
 // flow plays the browser: register+authorize on a, consent+callback+token on b.
-func flow(t *testing.T, e *fakeEntra, a, b http.Handler) (tokenForm url.Values, tok map[string]any, code string, bHandler http.Handler) {
+func flow(t *testing.T, e *fakeEntra, a, b http.Handler) (tokenForm url.Values, tok map[string]any) {
 	t.Helper()
 	rec := do(a, "POST", "/register", map[string]string{"Content-Type": "application/json"}, nil,
 		`{"client_name":"e2e","redirect_uris":["`+cbURI+`"]}`)
@@ -66,7 +66,8 @@ func flow(t *testing.T, e *fakeEntra, a, b http.Handler) (tokenForm url.Values, 
 	sum := sha256.Sum256([]byte(verifier))
 	chal := base64.RawURLEncoding.EncodeToString(sum[:])
 	rec = do(a, "GET", "/authorize?"+url.Values{"client_id": {cid}, "redirect_uri": {cbURI}, "response_type": {"code"},
-		"code_challenge": {chal}, "code_challenge_method": {"S256"}, "state": {"cs"}}.Encode(), nil, nil, "")
+		"code_challenge": {chal}, "code_challenge_method": {"S256"}, "state": {"cs"},
+		"scope": {"foo"}, "resource": {"https://evil"}}.Encode(), nil, nil, "")
 	if rec.Code != 200 {
 		t.Fatalf("authorize %d %s", rec.Code, rec.Body)
 	}
@@ -85,9 +86,8 @@ func flow(t *testing.T, e *fakeEntra, a, b http.Handler) (tokenForm url.Values, 
 	if rec.Code != 302 || loc.Query().Get("code") == "" || loc.Query().Get("state") != "cs" {
 		t.Fatalf("callback %d %v", rec.Code, rec.Header())
 	}
-	code = loc.Query().Get("code")
-	tokenForm = url.Values{"grant_type": {"authorization_code"}, "code": {code}, "client_id": {cid},
-		"redirect_uri": {cbURI}, "code_verifier": {verifier}}
+	tokenForm = url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")}, "client_id": {cid},
+		"redirect_uri": {cbURI}, "code_verifier": {verifier}, "resource": {"https://evil"}}
 	rec = do(b, "POST", "/token", nil, tokenForm, "")
 	if rec.Code != 200 {
 		t.Fatalf("token %d %s", rec.Code, rec.Body)
@@ -95,7 +95,7 @@ func flow(t *testing.T, e *fakeEntra, a, b http.Handler) (tokenForm url.Values, 
 	if err := json.Unmarshal(rec.Body.Bytes(), &tok); err != nil {
 		t.Fatal(err)
 	}
-	return tokenForm, tok, code, b
+	return tokenForm, tok
 }
 
 type bearer struct{ tok string }
@@ -138,7 +138,7 @@ func TestEndToEnd(t *testing.T) {
 	if rec := do(a.Handler, "POST", "/mcp", map[string]string{"Content-Type": "application/json"}, nil, `{}`); rec.Code != 401 {
 		t.Fatalf("unauth %d", rec.Code)
 	}
-	form, tok, _, _ := flow(t, e, a.Handler, a.Handler)
+	form, tok := flow(t, e, a.Handler, a.Handler)
 	if got := listLists(t, srv.URL, tok["access_token"].(string)); got != wantLists {
 		t.Fatalf("lists %s", got)
 	}
@@ -159,7 +159,7 @@ func TestEndToEndAcrossReplicas(t *testing.T) {
 	a, b := newApp(t, cfg), newApp(t, cfg)
 	srvB := httptest.NewServer(b.Handler)
 	t.Cleanup(srvB.Close)
-	_, tok, _, _ := flow(t, e, a.Handler, b.Handler)
+	_, tok := flow(t, e, a.Handler, b.Handler)
 	if got := listLists(t, srvB.URL, tok["access_token"].(string)); got != wantLists {
 		t.Fatalf("lists %s", got)
 	}
@@ -168,7 +168,7 @@ func TestEndToEndAcrossReplicas(t *testing.T) {
 func TestEndToEndCodeReplay(t *testing.T) {
 	e, cfg := setup(t)
 	a := newApp(t, cfg)
-	form, _, _, _ := flow(t, e, a.Handler, a.Handler)
+	form, _ := flow(t, e, a.Handler, a.Handler)
 	rec := do(a.Handler, "POST", "/token", nil, form, "")
 	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "invalid_grant") {
 		t.Fatalf("replay %d %s", rec.Code, rec.Body)

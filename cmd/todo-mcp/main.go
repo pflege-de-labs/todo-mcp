@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +20,8 @@ import (
 
 var version = "dev"
 
+var load = config.Load // seam so tests can point Entra at a fake
+
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
@@ -30,13 +33,13 @@ func main() {
 }
 
 func newServer(addr string, h http.Handler) *http.Server {
-	// WriteTimeout exceeds the 60 s upper bound of Graph retries and tool calls.
+	// WriteTimeout outlasts the 55 s per-request deadline on /mcp.
 	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		WriteTimeout: 65 * time.Second, IdleTimeout: 120 * time.Second}
 }
 
 func run(ctx context.Context, getenv func(string) string) error {
-	cfg, err := config.Load(getenv)
+	cfg, err := load(getenv)
 	if err != nil {
 		return err
 	}
@@ -47,22 +50,25 @@ func run(ctx context.Context, getenv func(string) string) error {
 	servers := []*http.Server{newServer(cfg.Addr, a.Handler), newServer(cfg.MetricsAddr, a.Metrics)}
 	errc := make(chan error, len(servers))
 	for _, s := range servers {
-		go func() { errc <- s.ListenAndServe() }()
+		ln, err := net.Listen("tcp", s.Addr)
+		if err != nil {
+			return err
+		}
+		go func() { errc <- s.Serve(ln) }()
 	}
 	slog.Info("started", "version", version, "addr", cfg.Addr, "metrics_addr", cfg.MetricsAddr, "base_url", cfg.BaseURL)
 
 	select {
 	case err = <-errc:
 	case <-ctx.Done():
-		err = nil
 	}
 	sctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for _, s := range servers {
 		err = errors.Join(err, s.Shutdown(sctx))
 	}
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", err)
 	}
-	return fmt.Errorf("serve: %w", err)
+	return nil
 }

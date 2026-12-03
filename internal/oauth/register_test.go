@@ -111,10 +111,10 @@ func TestRegisterLimits(t *testing.T) {
 	for _, tc := range []struct{ name, body, code string }{
 		{"no uris", `{"redirect_uris":[]}`, "invalid_redirect_uri"},
 		{"6 uris", `{"redirect_uris":[` + uris(6) + `]}`, "invalid_redirect_uri"},
-		{"long uri", `{"redirect_uris":["http://localhost:1/` + strings.Repeat("a", 513-17) + `"]}`, "invalid_redirect_uri"},
+		{"long uri", `{"redirect_uris":["http://localhost:1/` + strings.Repeat("a", 513-19) + `"]}`, "invalid_redirect_uri"},
 		{"not allowed", `{"redirect_uris":["https://evil.example/cb"]}`, "invalid_redirect_uri"},
 		{"long name", `{"client_name":"` + strings.Repeat("n", 101) + `","redirect_uris":["http://localhost:1/cb"]}`, "invalid_client_metadata"},
-		{"big body", `{"client_name":"` + strings.Repeat("n", 17<<10) + `"}`, "invalid_client_metadata"},
+		{"big body", `{"redirect_uris":["http://localhost:1/cb"],"pad":"` + strings.Repeat("n", 17<<10) + `"}`, "invalid_client_metadata"},
 		{"bad json", `{`, "invalid_client_metadata"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -124,6 +124,21 @@ func TestRegisterLimits(t *testing.T) {
 			if rec.Code != 400 || e.Error != tc.code || rec.Header().Get("Cache-Control") != "no-store" {
 				t.Errorf("%d %s", rec.Code, rec.Body)
 			}
+			if tc.name == "big body" && !strings.Contains(rec.Body.String(), "invalid or oversized JSON body") {
+				t.Errorf("size limit not hit: %s", rec.Body)
+			}
 		})
+	}
+}
+
+func TestRegisterBoundaries(t *testing.T) {
+	mux, _ := newTestServer(t)
+	for name, body := range map[string]string{
+		"512-byte uri":  `{"redirect_uris":["http://localhost:1/` + strings.Repeat("a", 512-19) + `"]}`,
+		"100-byte name": `{"client_name":"` + strings.Repeat("n", 100) + `","redirect_uris":["http://localhost:1/cb"]}`,
+	} {
+		if rec := do(mux, "POST", "/register", body); rec.Code != 201 {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
 	}
 }

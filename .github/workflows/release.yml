@@ -1,0 +1,42 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    uses: pflege-de-labs/github-workflows/.github/workflows/release-guard.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+
+  verify:
+    needs: guard
+    uses: pflege-de-labs/github-workflows/.github/workflows/go-checks.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    with:
+      go-version: stable
+      coverage-threshold: 75
+
+  image:
+    needs: verify
+    uses: pflege-de-labs/github-workflows/.github/workflows/image-release.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      version-check: true
+
+  secobserve:
+    needs: image
+    uses: pflege-de-labs/github-workflows/.github/workflows/secobserve-image.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image: ${{ needs.image.outputs.image }}
+      digest: ${{ needs.image.outputs.digest }}
+      tag: ${{ github.ref_name }}
+    secrets:
+      SO_API_TOKEN: ${{ secrets.SO_API_TOKEN }}

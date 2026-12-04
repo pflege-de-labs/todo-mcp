@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -27,3 +28,36 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
+
+  checks:
+    uses: pflege-de-labs/github-workflows/.github/workflows/go-checks.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    with:
+      go-version: stable
+      coverage-threshold: 75
+
+  chart:
+    uses: pflege-de-labs/github-workflows/.github/workflows/helm-lint.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    with:
+      chart: charts/todo-mcp
+
+  image:
+    needs: [checks]
+    uses: pflege-de-labs/github-workflows/.github/workflows/image-build.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+
+  secobserve:
+    needs: image
+    if: github.event_name != 'pull_request'
+    uses: pflege-de-labs/github-workflows/.github/workflows/secobserve-image.yml@2cf5d3bd6cabe68176ae9a62b29177b3aa365ca2 # v1.2.0
+    permissions:
+      contents: read
+      packages: read
+    with:
+      image: ${{ needs.image.outputs.image }}
+      digest: ${{ needs.image.outputs.digest }}
+      tag: ${{ needs.image.outputs.short-sha }}
+    secrets:
+      SO_API_TOKEN: ${{ secrets.SO_API_TOKEN }}

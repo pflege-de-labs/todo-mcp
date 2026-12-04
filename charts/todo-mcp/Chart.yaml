@@ -1,0 +1,9 @@
+apiVersion: v2
+name: todo-mcp
+description: MCP server exposing Microsoft To Do over streamable HTTP with Entra ID OAuth
+type: application
+home: https://github.com/pflege-de-labs/todo-mcp
+sources:
+  - https://github.com/pflege-de-labs/todo-mcp
+version: 0.1.0
+appVersion: "0.1.0"

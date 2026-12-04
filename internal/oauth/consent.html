@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Allow access to Microsoft To Do</title>
+<body style="font-family:system-ui;max-width:32rem;margin:4rem auto">
+<h1>Allow access?</h1>
+<p><strong>{{.Name}}</strong> wants to read and change your Microsoft To Do lists and tasks.</p>
+<p>After you allow, you will sign in with Microsoft, then return to <code>{{.Host}}</code>.</p>
+<form method="post" action="/authorize"><input type="hidden" name="tx" value="{{.Tx}}">
+<button type="submit">Allow</button></form></body></html>

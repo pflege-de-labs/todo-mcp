@@ -12,12 +12,20 @@
   "rebaseWhen": "behind-base-branch",
   "labels": ["dependencies"],
   "platformAutomerge": true,
+  "postUpdateOptions": ["gomodTidy"],
   "packageRules": [
     {
       "description": "npm minor and patch bumps merge themselves once CI and the branch rules pass.",
       "matchManagers": ["npm"],
       "matchUpdateTypes": ["minor", "patch"],
       "groupName": "npm dependencies",
+      "automerge": true
+    },
+    {
+      "description": "Go module minor and patch bumps merge themselves once CI and the branch rules pass.",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "go dependencies",
       "automerge": true
     },
     {

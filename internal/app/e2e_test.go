@@ -115,7 +115,7 @@ func listLists(t *testing.T, url, tok string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.Close()
+	defer func() { _ = cs.Close() }()
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "todo_list_lists"})
 	if err != nil || res.IsError {
 		t.Fatalf("call %v %+v", err, res)

@@ -27,13 +27,13 @@ func TestOBOCachesAndCollapses(t *testing.T) {
 	expires := 3600
 	o := newOBO(t, func(w http.ResponseWriter, r *http.Request) {
 		hits.Add(1)
-		r.ParseForm()
+		_ = r.ParseForm()
 		f := r.PostForm
 		if f.Get("grant_type") != "urn:ietf:params:oauth:grant-type:jwt-bearer" || f.Get("requested_token_use") != "on_behalf_of" ||
 			f.Get("scope") != "https://graph.microsoft.com/Tasks.ReadWrite" || f.Get("assertion") == "" {
 			t.Errorf("bad form %v", f)
 		}
-		w.Write([]byte(`{"access_token":"g-` + f.Get("assertion") + `","expires_in":` + itoa(expires) + `}`))
+		_, _ = w.Write([]byte(`{"access_token":"g-` + f.Get("assertion") + `","expires_in":` + itoa(expires) + `}`))
 	})
 	var wg sync.WaitGroup
 	gate := make(chan struct{})
@@ -52,7 +52,7 @@ func TestOBOCachesAndCollapses(t *testing.T) {
 	if hits.Load() != 1 {
 		t.Fatalf("hits %d", hits.Load())
 	}
-	o.Token(t.Context(), "A")
+	_, _ = o.Token(t.Context(), "A")
 	if hits.Load() != 1 {
 		t.Fatal("cache miss")
 	}
@@ -63,8 +63,8 @@ func TestOBOCachesAndCollapses(t *testing.T) {
 		t.Fatal("different assertion must hit")
 	}
 	expires = 240
-	o.Token(t.Context(), "C")
-	o.Token(t.Context(), "C")
+	_, _ = o.Token(t.Context(), "C")
+	_, _ = o.Token(t.Context(), "C")
 	if hits.Load() != 4 {
 		t.Fatalf("short-lived token reused: %d", hits.Load())
 	}
@@ -73,7 +73,7 @@ func TestOBOCachesAndCollapses(t *testing.T) {
 func TestOBOError(t *testing.T) {
 	o := newOBO(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(400)
-		w.Write([]byte(`{"error":"invalid_grant","error_description":"AADSTS secret detail"}`))
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"AADSTS secret detail"}`))
 	})
 	_, err := o.Token(t.Context(), "SECRET-ASSERTION")
 	if err == nil || !strings.Contains(err.Error(), "invalid_grant") || strings.Contains(err.Error(), "SECRET") || strings.Contains(err.Error(), "AADSTS") {

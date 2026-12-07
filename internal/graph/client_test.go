@@ -72,7 +72,7 @@ func TestRetriesOnce429(t *testing.T) {
 		if r.Header.Get("Prefer") != `outlook.timezone="Europe/Berlin"` || r.Header.Get("Content-Type") != "application/json" {
 			t.Errorf("headers %v", r.Header)
 		}
-		w.Write([]byte(`{"ok":1}`))
+		_, _ = w.Write([]byte(`{"ok":1}`))
 	})
 	var slept time.Duration
 	c.sleep = func(_ context.Context, d time.Duration) error { slept = d; return nil }
@@ -103,7 +103,7 @@ func TestSleepHonoursCancel(t *testing.T) {
 func TestMapsErrorBodyWithoutPayload(t *testing.T) {
 	c, _ := newClient(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(404)
-		w.Write([]byte(`{"error":{"code":"x","message":"gone","innerError":{"secret":1}}}`))
+		_, _ = w.Write([]byte(`{"error":{"code":"x","message":"gone","innerError":{"secret":1}}}`))
 	})
 	err := c.Do(t.Context(), "GET", "/me/todo/lists/bad", nil, nil)
 	if err == nil || err.Error() != "Not found (404): the list, task or checklist item id does not exist: gone." {
@@ -130,10 +130,10 @@ func TestAllFollowsNextLinkToLimit(t *testing.T) {
 	f.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.calls++
 		if f.calls == 1 {
-			w.Write([]byte(`{"value":[1,2],"@odata.nextLink":"` + f.srv.URL + `/me/todo/lists?$skip=2"}`))
+			_, _ = w.Write([]byte(`{"value":[1,2],"@odata.nextLink":"` + f.srv.URL + `/me/todo/lists?$skip=2"}`))
 			return
 		}
-		w.Write([]byte(`{"value":[3,4],"@odata.nextLink":"` + f.srv.URL + `/me/todo/lists?$skip=4"}`))
+		_, _ = w.Write([]byte(`{"value":[3,4],"@odata.nextLink":"` + f.srv.URL + `/me/todo/lists?$skip=4"}`))
 	})
 	got, err := All[int](t.Context(), c, "/me/todo/lists", 3)
 	if err != nil || len(got) != 3 || got[2] != 3 || f.calls != 2 {
@@ -146,7 +146,7 @@ func TestRefusesNonGraphNextLink(t *testing.T) {
 	e := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { evil++ }))
 	defer e.Close()
 	c, _ := newClient(t, func(_ int, w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"value":[1],"@odata.nextLink":"` + e.URL + `/x"}`))
+		_, _ = w.Write([]byte(`{"value":[1],"@odata.nextLink":"` + e.URL + `/x"}`))
 	})
 	_, err := All[int](t.Context(), c, "/me/todo/lists", 0)
 	if err == nil || !strings.Contains(err.Error(), "refusing to call non-Graph URL") || evil != 0 {

@@ -94,7 +94,7 @@ func (o *OBO) exchange(ctx context.Context, key, assertion string) (string, erro
 		slog.Warn("obo transport", "err", err)
 		return "", fmt.Errorf("could not get a Microsoft Graph token (unreachable)")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	o.upstream(ctx, res.StatusCode, start)
 	var t struct {
 		AccessToken string `json:"access_token"`

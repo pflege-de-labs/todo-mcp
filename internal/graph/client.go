@@ -111,7 +111,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body, out any) err
 			return err
 		}
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	lr := io.LimitReader(res.Body, maxResponse)
 	if res.StatusCode >= 300 {
 		var e struct{ Error struct{ Message string } }

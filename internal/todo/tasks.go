@@ -12,8 +12,10 @@ import (
 	"github.com/pflege-de-labs/todo-mcp/internal/graph"
 )
 
-// MaxBatch caps todo_create_tasks: its Graph calls run one after another and must finish within the /mcp deadline.
-const MaxBatch = 20
+// MaxWrites caps the Graph writes (tasks plus checklist items) of one create call: they run one after another
+// and must finish within the 55 s /mcp deadline.
+// shortcut: sized from an assumed ~0.5 s per Graph write; revisit once graph latency metrics include writes.
+const MaxWrites = 50
 
 var (
 	importances = []string{"low", "normal", "high"}
@@ -46,7 +48,7 @@ type CreateTaskIn struct {
 
 type CreateTasksIn struct {
 	ListRef
-	Tasks []NewTask `json:"tasks" jsonschema:"Tasks to create, at most 20."`
+	Tasks []NewTask `json:"tasks" jsonschema:"Tasks to create; at most 50 tasks plus checklist items in total."`
 }
 
 type TaskRef struct {
@@ -273,7 +275,21 @@ func createIn(ctx context.Context, c *graph.Client, list List, t NewTask, f grap
 	return out, nil
 }
 
+func checkWrites(ts ...NewTask) error {
+	n := len(ts)
+	for _, t := range ts {
+		n += len(t.Checklist)
+	}
+	if n > MaxWrites {
+		return fmt.Errorf("%d tasks plus checklist items exceed %d per call; split into smaller calls", n, MaxWrites)
+	}
+	return nil
+}
+
 func CreateTask(ctx context.Context, c *graph.Client, in CreateTaskIn) (Task, error) {
+	if err := checkWrites(in.NewTask); err != nil {
+		return Task{}, err
+	}
 	f, err := in.fields()
 	if err != nil {
 		return Task{}, err
@@ -299,8 +315,11 @@ type failedTask struct {
 
 // CreateTasks validates every task first, then creates them in order; one failure does not stop the rest.
 func CreateTasks(ctx context.Context, c *graph.Client, in CreateTasksIn) (BatchResult, error) {
-	if len(in.Tasks) == 0 || len(in.Tasks) > MaxBatch {
-		return BatchResult{}, fmt.Errorf("pass 1-%d tasks, got %d; split larger batches", MaxBatch, len(in.Tasks))
+	if len(in.Tasks) == 0 {
+		return BatchResult{}, errors.New("pass at least one task")
+	}
+	if err := checkWrites(in.Tasks...); err != nil {
+		return BatchResult{}, err
 	}
 	fs := make([]graphFields, len(in.Tasks))
 	for i, t := range in.Tasks {

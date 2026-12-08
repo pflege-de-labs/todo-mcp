@@ -32,9 +32,9 @@ func New(obo *graph.OBO, graphURL string, hc *http.Client, m *telemetry.Metrics,
 		wrap(todo.CreateList))
 	add(s, d, "todo_list_tasks", "List tasks of one list. Default: open tasks only (everything not completed).",
 		wrap(todo.ListTasks))
-	add(s, d, "todo_create_task", "Create one task, with optional note, due date, importance, checklist items and a linked URL.",
+	add(s, d, "todo_create_task", fmt.Sprintf("Create one task, with optional note, due date, importance, up to %d checklist items and a linked URL.", todo.MaxWrites-1),
 		wrap(todo.CreateTask))
-	add(s, d, "todo_create_tasks", fmt.Sprintf("Create up to %d tasks in one list in one call. Returns per-task results; one failure does not stop the rest.", todo.MaxBatch),
+	add(s, d, "todo_create_tasks", fmt.Sprintf("Create several tasks in one list in one call, at most %d tasks plus checklist items. Returns per-task results; one failure does not stop the rest.", todo.MaxWrites),
 		wrap(todo.CreateTasks))
 	add(s, d, "todo_update_task", "Update fields of a task. Only the given fields change.",
 		wrap(todo.UpdateTask))

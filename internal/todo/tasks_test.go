@@ -193,7 +193,8 @@ func TestCreateTasksValidatesFirst(t *testing.T) {
 	ctx := context.Background()
 	for _, tasks := range [][]NewTask{
 		nil,
-		make([]NewTask, MaxBatch+1),
+		make([]NewTask, MaxWrites+1),
+		{{Title: "a", Checklist: make([]string, 30)}, {Title: "b", Checklist: make([]string, 19)}}, // 51 writes
 		{{Title: "ok"}, {Title: "x", DueDate: "2026-13-01"}},
 		{{Title: "x", Importance: "urgent"}},
 		{{Title: "x", LinkedURL: "javascript:alert(1)"}},
@@ -206,6 +207,14 @@ func TestCreateTasksValidatesFirst(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("graph called: %+v", *calls)
+	}
+}
+
+func TestCreateTaskWriteBudget(t *testing.T) {
+	c, calls := fakeGraph(t, func(call) (int, string) { return 201, `{}` })
+	in := CreateTaskIn{ListRef{ListID: "L1"}, NewTask{Title: "x", Checklist: make([]string, MaxWrites)}}
+	if _, err := CreateTask(context.Background(), c, in); err == nil || !strings.Contains(err.Error(), "split") || len(*calls) != 0 {
+		t.Fatalf("%v %+v", err, *calls)
 	}
 }
 

@@ -107,7 +107,7 @@ func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash s
 		oauthErr(w, 500, "server_error", "cannot reach Microsoft")
 		return
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	s.m.Upstream(ctx, "entra_token", res.StatusCode, time.Since(start))
 	var t struct {
 		AccessToken  string `json:"access_token"`

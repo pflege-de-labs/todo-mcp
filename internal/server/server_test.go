@@ -27,7 +27,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 func callTool(t *testing.T, graphH http.HandlerFunc) *mcp.CallToolResult {
 	t.Helper()
 	entra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"access_token":"gt","expires_in":3600}`)
+		_, _ = fmt.Fprint(w, `{"access_token":"gt","expires_in":3600}`)
 	}))
 	t.Cleanup(entra.Close)
 	gs := httptest.NewServer(graphH)
@@ -48,7 +48,7 @@ func callTool(t *testing.T, graphH http.HandlerFunc) *mcp.CallToolResult {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cs.Close() })
+	t.Cleanup(func() { _ = cs.Close() })
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "todo_list_lists"})
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func TestToolListLists(t *testing.T) {
 		if r.Header.Get("Authorization") != "Bearer gt" {
 			w.WriteHeader(401)
 		}
-		fmt.Fprint(w, `{"value":[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]}`)
+		_, _ = fmt.Fprint(w, `{"value":[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]}`)
 	})
 	if got := text(t, res); res.IsError || got != `[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]` {
 		t.Fatalf("%v %s", res.IsError, got)
@@ -79,7 +79,7 @@ func TestToolListLists(t *testing.T) {
 func TestToolErrorIsResult(t *testing.T) {
 	res := callTool(t, func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
-		fmt.Fprint(w, `{"error":{"message":"gone"}}`)
+		_, _ = fmt.Fprint(w, `{"error":{"message":"gone"}}`)
 	})
 	if got := text(t, res); !res.IsError || !strings.HasPrefix(got, "Not found (404)") {
 		t.Fatalf("%v %s", res.IsError, got)

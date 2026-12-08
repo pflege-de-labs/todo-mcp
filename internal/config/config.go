@@ -34,7 +34,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	u, err := url.Parse(c.BaseURL)
-	if err != nil || u.Host == "" || !(u.Scheme == "https" || (u.Scheme == "http" && u.Hostname() == "localhost")) {
+	if err != nil || u.Host == "" || (u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost")) {
 		return Config{}, fmt.Errorf("BASE_URL must be an https URL (http only for localhost)")
 	}
 	switch {

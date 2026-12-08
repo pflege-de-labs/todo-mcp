@@ -153,7 +153,7 @@ func newFakeGraph(t *testing.T, e *fakeEntra) *httptest.Server {
 			w.WriteHeader(401)
 			return
 		}
-		fmt.Fprint(w, `{"value":[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]}`)
+		_, _ = fmt.Fprint(w, `{"value":[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]}`)
 	})
 	s := httptest.NewServer(mux)
 	t.Cleanup(s.Close)

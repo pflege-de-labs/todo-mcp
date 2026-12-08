@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,7 +27,7 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return b.RoundTripper.RoundTrip(r)
 }
 
-func callTool(t *testing.T, graphH http.HandlerFunc) *mcp.CallToolResult {
+func session(t *testing.T, graphH http.HandlerFunc) *mcp.ClientSession {
 	t.Helper()
 	entra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, `{"access_token":"gt","expires_in":3600}`)
@@ -49,7 +52,17 @@ func callTool(t *testing.T, graphH http.HandlerFunc) *mcp.CallToolResult {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "todo_list_lists"})
+	return cs
+}
+
+func callTool(t *testing.T, graphH http.HandlerFunc) *mcp.CallToolResult {
+	t.Helper()
+	return callNamed(t, graphH, "todo_list_lists", nil)
+}
+
+func callNamed(t *testing.T, graphH http.HandlerFunc, name string, args map[string]any) *mcp.CallToolResult {
+	t.Helper()
+	res, err := session(t, graphH).CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,5 +96,59 @@ func TestToolErrorIsResult(t *testing.T) {
 	})
 	if got := text(t, res); !res.IsError || !strings.HasPrefix(got, "Not found (404)") {
 		t.Fatalf("%v %s", res.IsError, got)
+	}
+}
+
+func TestToolsList(t *testing.T) {
+	res, err := session(t, func(http.ResponseWriter, *http.Request) {}).ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Required fields per tool; listId/listName must be flattened in from the embedded ListRef.
+	want := map[string][]string{
+		"todo_list_lists": nil, "todo_create_list": {"displayName"}, "todo_list_tasks": nil,
+		"todo_create_task": {"title"}, "todo_create_tasks": {"tasks"}, "todo_update_task": {"taskId"},
+		"todo_complete_task": {"taskId"}, "todo_add_checklist_item": {"taskId", "displayName"},
+		"todo_toggle_checklist_item": {"taskId"},
+	}
+	if len(res.Tools) != len(want) {
+		t.Fatalf("got %d tools", len(res.Tools))
+	}
+	for _, tool := range res.Tools {
+		req, ok := want[tool.Name]
+		if !ok {
+			t.Fatalf("unexpected tool %s", tool.Name)
+		}
+		b, _ := json.Marshal(tool.InputSchema)
+		var s struct {
+			Required   []string       `json:"required"`
+			Properties map[string]any `json:"properties"`
+		}
+		_ = json.Unmarshal(b, &s)
+		if !slices.Equal(s.Required, req) {
+			t.Errorf("%s required %v, want %v", tool.Name, s.Required, req)
+		}
+		if _, ok := s.Properties["listName"]; tool.Name != "todo_list_lists" && tool.Name != "todo_create_list" && !ok {
+			t.Errorf("%s lacks listName: %s", tool.Name, b)
+		}
+	}
+}
+
+func TestToolCreateTaskArgs(t *testing.T) {
+	var body string
+	res := callNamed(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			_, _ = fmt.Fprint(w, `{"value":[{"id":"L1","displayName":"Work"}]}`)
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		_, _ = fmt.Fprint(w, `{"id":"T1","title":"x","status":"notStarted","importance":"high"}`)
+	}, "todo_create_task", map[string]any{"listName": "work", "title": "x", "importance": "high"})
+	if got := text(t, res); res.IsError || got != `{"id":"T1","title":"x","status":"notStarted","importance":"high","list":"Work"}` {
+		t.Fatalf("%v %s", res.IsError, got)
+	}
+	if body != `{"title":"x","importance":"high"}` {
+		t.Fatalf("graph body %s", body)
 	}
 }

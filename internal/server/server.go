@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -25,13 +26,40 @@ type deps struct {
 func New(obo *graph.OBO, graphURL string, hc *http.Client, m *telemetry.Metrics, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ms-todo", Version: version}, nil)
 	d := deps{obo, graphURL, hc, m}
-	mcp.AddTool(s, &mcp.Tool{Name: "todo_list_lists", Description: "List all Microsoft To Do task lists (id, displayName, wellknownListName)."},
-		run(d, "todo_list_lists", func(ctx context.Context, c *graph.Client, _ any) (any, error) { return todo.ListLists(ctx, c) }))
+	add(s, d, "todo_list_lists", "List all Microsoft To Do task lists (id, displayName, wellknownListName).",
+		func(ctx context.Context, c *graph.Client, _ any) (any, error) { return todo.ListLists(ctx, c) })
+	add(s, d, "todo_create_list", "Create a task list. If a list with the same name (case-insensitive) exists, returns it with created=false instead.",
+		wrap(todo.CreateList))
+	add(s, d, "todo_list_tasks", "List tasks of one list. Default: open tasks only (everything not completed).",
+		wrap(todo.ListTasks))
+	add(s, d, "todo_create_task", "Create one task, with optional note, due date, importance, checklist items and a linked URL.",
+		wrap(todo.CreateTask))
+	add(s, d, "todo_create_tasks", fmt.Sprintf("Create up to %d tasks in one list in one call. Returns per-task results; one failure does not stop the rest.", todo.MaxBatch),
+		wrap(todo.CreateTasks))
+	add(s, d, "todo_update_task", "Update fields of a task. Only the given fields change.",
+		wrap(todo.UpdateTask))
+	add(s, d, "todo_complete_task", "Mark a task completed.",
+		wrap(todo.CompleteTask))
+	add(s, d, "todo_add_checklist_item", "Add a checklist item to a task.",
+		wrap(todo.AddChecklistItem))
+	add(s, d, "todo_toggle_checklist_item", "Check or uncheck a checklist item, found by id or by exact name (case-insensitive). Without `checked` it flips the current state.",
+		wrap(todo.ToggleChecklistItem))
 	return s
 }
 
+type toolFunc[In any] func(ctx context.Context, c *graph.Client, in In) (any, error)
+
+func add[In any](s *mcp.Server, d deps, name, desc string, fn toolFunc[In]) {
+	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc}, run(d, name, fn))
+}
+
+// wrap adapts a typed todo operation to the any-returning tool signature.
+func wrap[In, Out any](fn func(context.Context, *graph.Client, In) (Out, error)) toolFunc[In] {
+	return func(ctx context.Context, c *graph.Client, in In) (any, error) { return fn(ctx, c, in) }
+}
+
 // run exchanges the caller token, calls fn and returns its JSON as text; errors become tool results.
-func run[In any](d deps, name string, fn func(ctx context.Context, c *graph.Client, in In) (any, error)) mcp.ToolHandlerFor[In, any] {
+func run[In any](d deps, name string, fn toolFunc[In]) mcp.ToolHandlerFor[In, any] {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 		text, err := exec(ctx, d, req, fn, in)
 		d.m.Tool(ctx, name, err != nil)
@@ -42,7 +70,7 @@ func run[In any](d deps, name string, fn func(ctx context.Context, c *graph.Clie
 	}
 }
 
-func exec[In any](ctx context.Context, d deps, req *mcp.CallToolRequest, fn func(context.Context, *graph.Client, In) (any, error), in In) (string, error) {
+func exec[In any](ctx context.Context, d deps, req *mcp.CallToolRequest, fn toolFunc[In], in In) (string, error) {
 	raw := ""
 	if req.Extra != nil {
 		raw = resource.RawToken(req.Extra.TokenInfo)

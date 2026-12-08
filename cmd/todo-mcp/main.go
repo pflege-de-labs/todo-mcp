@@ -23,6 +23,11 @@ var version = "dev"
 var load = config.Load // seam so tests can point Entra at a fake
 
 func main() {
+	// The release workflow checks the linked-in version with --version.
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Println(version)
+		return
+	}
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()

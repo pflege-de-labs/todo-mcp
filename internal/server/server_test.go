@@ -110,6 +110,7 @@ func TestToolsList(t *testing.T) {
 		"todo_create_task": {"title"}, "todo_create_tasks": {"tasks"}, "todo_update_task": {"taskId"},
 		"todo_complete_task": {"taskId"}, "todo_add_checklist_item": {"taskId", "displayName"},
 		"todo_toggle_checklist_item": {"taskId"},
+		"todo_delete_list":           {"listName"},
 	}
 	if len(res.Tools) != len(want) {
 		t.Fatalf("got %d tools", len(res.Tools))
@@ -128,7 +129,22 @@ func TestToolsList(t *testing.T) {
 		if !slices.Equal(s.Required, req) {
 			t.Errorf("%s required %v, want %v", tool.Name, s.Required, req)
 		}
-		if _, ok := s.Properties["listName"]; tool.Name != "todo_list_lists" && tool.Name != "todo_create_list" && !ok {
+		a := tool.Annotations
+		switch tool.Name {
+		case "todo_list_lists", "todo_list_tasks":
+			if a == nil || !a.ReadOnlyHint {
+				t.Errorf("%s not read-only: %+v", tool.Name, a)
+			}
+		case "todo_delete_list":
+			if a == nil || a.DestructiveHint == nil || !*a.DestructiveHint {
+				t.Errorf("%s not destructive: %+v", tool.Name, a)
+			}
+		case "todo_create_list", "todo_create_task", "todo_create_tasks", "todo_add_checklist_item":
+			if a == nil || a.DestructiveHint == nil || *a.DestructiveHint {
+				t.Errorf("%s not additive: %+v", tool.Name, a)
+			}
+		}
+		if _, ok := s.Properties["listName"]; !slices.Contains([]string{"todo_list_lists", "todo_create_list", "todo_delete_list"}, tool.Name) && !ok {
 			t.Errorf("%s lacks listName: %s", tool.Name, b)
 		}
 	}

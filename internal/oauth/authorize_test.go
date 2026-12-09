@@ -59,7 +59,7 @@ func post(mux http.Handler, tx, origin, cookie string) *httptest.ResponseRecorde
 func cookieOf(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "__Host-todo_tx" {
+		if strings.HasPrefix(c.Name, cookiePrefix) {
 			return c
 		}
 	}
@@ -251,5 +251,25 @@ func TestCallbackWithoutCode(t *testing.T) {
 	u, _ := url.Parse(rec.Header().Get("Location"))
 	if rec.Code != 302 || u.Query().Get("error") != "invalid_request" {
 		t.Fatalf("%d %v", rec.Code, u)
+	}
+}
+
+// Two sign-ins in one browser: finishing the second must not break the first (claude.ai may start two at once).
+func TestParallelSignInsKeepTheirCookies(t *testing.T) {
+	mux, s := newTestServer(t)
+	id := regClient(t, s, "x")
+	recA, recB := get(mux, authQuery(id, nil), ""), get(mux, authQuery(id, nil), "")
+	a, b := cookieOf(t, recA), cookieOf(t, recB)
+	if a.Name == b.Name {
+		t.Fatalf("same cookie name %s", a.Name)
+	}
+	jar := a.Name + "=" + a.Value + "; " + b.Name + "=" + b.Value
+	locB, _ := url.Parse(post(mux, txOf(t, recB), base, jar).Header().Get("Location"))
+	if rec := get(mux, "/oauth/callback?code=ec&state="+url.QueryEscape(locB.Query().Get("state")), jar); rec.Code != 302 || cookieOf(t, rec).Name != b.Name {
+		t.Fatalf("B callback %d", rec.Code)
+	}
+	// B's callback cleared only B's cookie; A still has its own.
+	if rec := post(mux, txOf(t, recA), base, a.Name+"="+a.Value); rec.Code != 302 {
+		t.Fatalf("A consent %d %s", rec.Code, rec.Body)
 	}
 }

@@ -32,7 +32,7 @@ func eq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(
 
 func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, code, desc string) {
-		s.m.OAuth(r.Context(), "token", code)
+		s.failed(r, "token", code, desc, "grant_type", trunc(r.PostForm.Get("grant_type")))
 		oauthErr(w, status, code, desc)
 	}
 	if mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); mt != "application/x-www-form-urlencoded" {
@@ -93,7 +93,7 @@ func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash s
 	v.Set("scope", s.cfg.APIScope()+" offline_access openid")
 	req, err := http.NewRequestWithContext(ctx, "POST", s.cfg.EntraEndpoint("token"), strings.NewReader(v.Encode()))
 	if err != nil {
-		s.m.OAuth(ctx, "token", "server_error")
+		s.failed(r, "token", "server_error", "token request failed")
 		oauthErr(w, 500, "server_error", "token request failed")
 		return
 	}
@@ -103,7 +103,7 @@ func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash s
 	if err != nil {
 		s.m.Upstream(ctx, "entra_token", 0, time.Since(start))
 		slog.Warn("entra token transport", "err", err)
-		s.m.OAuth(ctx, "token", "server_error")
+		s.failed(r, "token", "server_error", "cannot reach Microsoft")
 		oauthErr(w, 500, "server_error", "cannot reach Microsoft")
 		return
 	}
@@ -119,7 +119,7 @@ func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash s
 	derr := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&t)
 	if res.StatusCode != 200 || derr != nil || t.AccessToken == "" {
 		slog.Warn("entra token", "status", res.StatusCode, "error", t.Error, "desc", t.Desc, "decode_err", derr)
-		s.m.OAuth(ctx, "token", "entra_error")
+		s.failed(r, "token", "entra_error", "Entra token request failed", "entra_error", t.Error)
 		switch {
 		case res.StatusCode == 400 && derr == nil && grantErrors[t.Error]:
 			oauthErr(w, 400, "invalid_grant", "Microsoft token request failed: "+t.Error)
@@ -134,7 +134,7 @@ func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash s
 	if t.RefreshToken != "" {
 		rt, err := s.sealer.Seal("rt", rtData{ClientHash: clientHash, RT: t.RefreshToken}, 90*24*time.Hour)
 		if err != nil {
-			s.m.OAuth(ctx, "token", "server_error")
+			s.failed(r, "token", "server_error", "cannot issue refresh token")
 			oauthErr(w, 500, "server_error", "cannot issue refresh token")
 			return
 		}

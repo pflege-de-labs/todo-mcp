@@ -23,8 +23,8 @@ type client struct {
 }
 
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
-	fail := func(code, desc string) {
-		s.m.OAuth(r.Context(), "register", code)
+	fail := func(code, desc string, attrs ...any) {
+		s.failed(r, "register", code, desc, attrs...)
 		oauthErr(w, http.StatusBadRequest, code, desc)
 	}
 	var m oauthex.ClientRegistrationMetadata
@@ -37,19 +37,19 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(m.RedirectURIs) == 0 || len(m.RedirectURIs) > maxRedirect {
-		fail("invalid_redirect_uri", "1 to 5 redirect_uris required")
+		fail("invalid_redirect_uri", "1 to 5 redirect_uris required", "client_name", trunc(m.ClientName), "count", len(m.RedirectURIs))
 		return
 	}
 	for _, u := range m.RedirectURIs {
 		if len(u) > maxURILen || !s.allowlist.Allowed(u) {
-			fail("invalid_redirect_uri", "redirect URI not allowed")
+			fail("invalid_redirect_uri", "redirect URI not allowed", "client_name", trunc(m.ClientName), "redirect_uri", trunc(u))
 			return
 		}
 	}
 	slog.Info("register", "client_name", m.ClientName, "redirect_uris", m.RedirectURIs)
 	id, err := s.sealer.Seal("client", client{Name: m.ClientName, RedirectURIs: m.RedirectURIs}, 365*24*time.Hour)
 	if err != nil {
-		s.m.OAuth(r.Context(), "register", "server_error")
+		s.failed(r, "register", "server_error", "cannot issue client_id")
 		oauthErr(w, http.StatusInternalServerError, "server_error", "cannot issue client_id")
 		return
 	}

@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -57,6 +58,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// failed counts and logs a rejected OAuth request; callers must not pass codes, tokens or client_ids.
+func (s *Server) failed(r *http.Request, endpoint, outcome, desc string, attrs ...any) {
+	s.m.OAuth(r.Context(), endpoint, outcome)
+	slog.Warn("oauth failed", append([]any{"endpoint", endpoint, "outcome", outcome, "desc", desc,
+		"user_agent", trunc(r.UserAgent())}, attrs...)...)
 }
 
 func oauthErr(w http.ResponseWriter, status int, code, desc string) {

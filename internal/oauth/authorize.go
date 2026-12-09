@@ -15,9 +15,9 @@ import (
 )
 
 const (
-	cookieName = "__Host-todo_tx"
-	maxState   = 512
-	maxForm    = 16 << 10
+	cookiePrefix = "__Host-todo_tx_"
+	maxState     = 512
+	maxForm      = 16 << 10
 )
 
 var b64url = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -51,24 +51,27 @@ func s256(v string) string {
 	return base64.RawURLEncoding.EncodeToString(h[:])
 }
 
-func (s *Server) setCookie(w http.ResponseWriter, val string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: val, Path: "/", MaxAge: maxAge,
+// cookieFor names the browser cookie per transaction, so parallel sign-ins in one browser do not overwrite each other.
+func cookieFor(hash string) string { return cookiePrefix + hash[:16] }
+
+func (s *Server) setCookie(w http.ResponseWriter, hash, val string, maxAge int) {
+	http.SetCookie(w, &http.Cookie{Name: cookieFor(hash), Value: val, Path: "/", MaxAge: maxAge,
 		Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
-// browserBound checks the request cookie against the hash sealed in the transaction.
+// browserBound checks the transaction's cookie against the hash sealed in it.
 func browserBound(r *http.Request, hash string) bool {
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(cookieFor(hash))
 	return err == nil && subtle.ConstantTimeCompare([]byte(s256(c.Value)), []byte(hash)) == 1
 }
 
-func (s *Server) page(w http.ResponseWriter, r *http.Request, endpoint, outcome string, status int, msg string) {
-	s.m.OAuth(r.Context(), endpoint, outcome)
+func (s *Server) page(w http.ResponseWriter, r *http.Request, endpoint, outcome string, status int, msg string, attrs ...any) {
+	s.failed(r, endpoint, outcome, msg, attrs...)
 	http.Error(w, msg, status)
 }
 
 func (s *Server) redirectErr(w http.ResponseWriter, r *http.Request, endpoint, ru, state, code, desc string) {
-	s.m.OAuth(r.Context(), endpoint, code)
+	s.failed(r, endpoint, code, desc)
 	u, err := url.Parse(ru)
 	if err != nil {
 		http.Error(w, "invalid redirect_uri", http.StatusBadRequest)
@@ -89,18 +92,19 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	var c client
 	if err := s.sealer.Open("client", q.Get("client_id"), &c); err != nil {
-		s.page(w, r, "authorize", "invalid_client", 400, "unknown client_id")
+		s.page(w, r, "authorize", "invalid_client", 400, "unknown client_id", "redirect_uri", trunc(q.Get("redirect_uri")))
 		return
 	}
 	ru := q.Get("redirect_uri")
 	// Registrations outlive allowlist changes, so both checks are needed.
 	if !RedirectMatches(c.RedirectURIs, ru) || !s.allowlist.Allowed(ru) {
-		s.page(w, r, "authorize", "invalid_redirect_uri", 400, "redirect_uri not allowed for this client")
+		s.page(w, r, "authorize", "invalid_redirect_uri", 400, "redirect_uri not allowed for this client",
+			"client_name", c.Name, "redirect_uri", trunc(ru), "registered", c.RedirectURIs)
 		return
 	}
 	ruURL, err := url.Parse(ru)
 	if err != nil {
-		s.page(w, r, "authorize", "invalid_redirect_uri", 400, "invalid redirect_uri")
+		s.page(w, r, "authorize", "invalid_redirect_uri", 400, "invalid redirect_uri", "client_name", c.Name, "redirect_uri", trunc(ru))
 		return
 	}
 	fail := func(code, desc string) { s.redirectErr(w, r, "authorize", ru, q.Get("state"), code, desc) }
@@ -130,7 +134,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		name = "An unnamed application"
 	}
 	// Outlives the 10-min tx and the fresh 10-min state sealed at consent.
-	s.setCookie(w, cookie, 1200)
+	s.setCookie(w, tx.CookieHash, cookie, 1200)
 	h := w.Header()
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
@@ -187,7 +191,7 @@ func (s *Server) callback(w http.ResponseWriter, r *http.Request) {
 		s.page(w, r, "callback", "no_cookie", 400, "browser session missing, start again")
 		return
 	}
-	s.setCookie(w, "", -1)
+	s.setCookie(w, tx.CookieHash, "", -1)
 	if e := q.Get("error"); e != "" {
 		slog.Warn("entra error", "error", e, "description", q.Get("error_description"))
 		s.redirectErr(w, r, "callback", tx.RedirectURI, tx.State, "access_denied", "Microsoft sign-in was not completed")

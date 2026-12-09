@@ -1,9 +1,12 @@
 package oauth
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -140,5 +143,34 @@ func TestRegisterBoundaries(t *testing.T) {
 		if rec := do(mux, "POST", "/register", body); rec.Code != 201 {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
+	}
+}
+
+func TestFailedRequestsAreLogged(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	mux, s := newTestServer(t)
+
+	do(mux, "POST", "/register", `{"client_name":"Evil","redirect_uris":["https://evil.example/cb"]}`)
+	get(mux, authQuery("garbage", nil), "")
+	req := httptest.NewRequest("POST", "/token", strings.NewReader(url.Values{"grant_type": {"authorization_code"},
+		"client_id": {regClient(t, s, "x")}, "code": {"secret-code"}, "code_verifier": {"secret-verifier"}}.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+
+	out := buf.String()
+	for _, want := range []string{
+		`"endpoint":"register","outcome":"invalid_redirect_uri"`, `"client_name":"Evil"`, `"redirect_uri":"https://evil.example/cb"`,
+		`"endpoint":"authorize","outcome":"invalid_client"`, `"redirect_uri":"http://localhost:3000/cb"`,
+		`"endpoint":"token","outcome":"invalid_grant"`, `"grant_type":"authorization_code"`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %s:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "secret-") {
+		t.Errorf("log leaks secrets:\n%s", out)
 	}
 }

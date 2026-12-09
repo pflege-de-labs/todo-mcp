@@ -5,5 +5,6 @@
 <h1>Allow access?</h1>
 <p><strong>{{.Name}}</strong> wants to read and change your Microsoft To Do lists and tasks.</p>
 <p>After you allow, you will sign in with Microsoft, then return to <code>{{.Host}}</code>.</p>
-<form method="post" action="/authorize"><input type="hidden" name="tx" value="{{.Tx}}">
+{{/* A second submit arrives after /oauth/callback cleared the cookie and shows "browser session missing". */}}
+<form method="post" action="/authorize" onsubmit="this.querySelector('button').disabled=true"><input type="hidden" name="tx" value="{{.Tx}}">
 <button type="submit">Allow</button></form></body></html>

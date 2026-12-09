@@ -4,7 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	_ "embed"
+	"embed"
 	"encoding/base64"
 	"html/template"
 	"log/slog"
@@ -41,10 +41,20 @@ type codeData struct {
 	EntraCode     string `json:"e"`
 }
 
-//go:embed consent.html
-var consentSrc string
+//go:embed consent.html error.html style.html
+var pageFS embed.FS
 
-var consentPage = template.Must(template.New("consent").Parse(consentSrc))
+var pages = template.Must(template.ParseFS(pageFS, "*.html"))
+
+func pageHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "same-origin")
+}
 
 func s256(v string) string {
 	h := sha256.Sum256([]byte(v))
@@ -67,7 +77,9 @@ func browserBound(r *http.Request, hash string) bool {
 
 func (s *Server) page(w http.ResponseWriter, r *http.Request, endpoint, outcome string, status int, msg string, attrs ...any) {
 	s.failed(r, endpoint, outcome, msg, attrs...)
-	http.Error(w, msg, status)
+	pageHeaders(w)
+	w.WriteHeader(status)
+	_ = pages.ExecuteTemplate(w, "error.html", msg)
 }
 
 func (s *Server) redirectErr(w http.ResponseWriter, r *http.Request, endpoint, ru, state, code, desc string) {
@@ -135,13 +147,9 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	// Outlives the 10-min tx and the fresh 10-min state sealed at consent.
 	s.setCookie(w, tx.CookieHash, cookie, 1200)
-	h := w.Header()
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
-	h.Set("Cache-Control", "no-store")
-	h.Set("Referrer-Policy", "same-origin")
+	pageHeaders(w)
 	s.m.OAuth(r.Context(), "authorize", "ok")
-	_ = consentPage.Execute(w, map[string]string{"Name": name, "Host": ruURL.Host, "Tx": sealed})
+	_ = pages.ExecuteTemplate(w, "consent.html", map[string]string{"Name": name, "Host": ruURL.Host, "Tx": sealed})
 }
 
 func (s *Server) consent(w http.ResponseWriter, r *http.Request) {

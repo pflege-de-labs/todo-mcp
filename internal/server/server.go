@@ -26,31 +26,40 @@ type deps struct {
 func New(obo *graph.OBO, graphURL string, hc *http.Client, m *telemetry.Metrics, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ms-todo", Version: version}, nil)
 	d := deps{obo, graphURL, hc, m}
-	add(s, d, "todo_list_lists", "List all Microsoft To Do task lists (id, displayName, wellknownListName).",
+	add(s, d, readOnly, "todo_list_lists", "List all Microsoft To Do task lists (id, displayName, wellknownListName).",
 		func(ctx context.Context, c *graph.Client, _ any) (any, error) { return todo.ListLists(ctx, c) })
-	add(s, d, "todo_create_list", "Create a task list. If a list with the same name (case-insensitive) exists, returns it with created=false instead.",
+	add(s, d, additive, "todo_create_list", "Create a task list. If a list with the same name (case-insensitive) exists, returns it with created=false instead.",
 		wrap(todo.CreateList))
-	add(s, d, "todo_list_tasks", "List tasks of one list. Default: open tasks only (everything not completed).",
+	add(s, d, readOnly, "todo_list_tasks", "List tasks of one list. Default: open tasks only (everything not completed).",
 		wrap(todo.ListTasks))
-	add(s, d, "todo_create_task", fmt.Sprintf("Create one task, with optional note, due date, importance, up to %d checklist items and a linked URL.", todo.MaxWrites-1),
+	add(s, d, additive, "todo_create_task", fmt.Sprintf("Create one task, with optional note, due date, importance, up to %d checklist items and a linked URL.", todo.MaxWrites-1),
 		wrap(todo.CreateTask))
-	add(s, d, "todo_create_tasks", fmt.Sprintf("Create several tasks in one list in one call, at most %d tasks plus checklist items. Returns per-task results; one failure does not stop the rest.", todo.MaxWrites),
+	add(s, d, additive, "todo_create_tasks", fmt.Sprintf("Create several tasks in one list in one call, at most %d tasks plus checklist items. Returns per-task results; one failure does not stop the rest.", todo.MaxWrites),
 		wrap(todo.CreateTasks))
-	add(s, d, "todo_update_task", "Update fields of a task. Only the given fields change.",
+	add(s, d, nil, "todo_update_task", "Update fields of a task. Only the given fields change.",
 		wrap(todo.UpdateTask))
-	add(s, d, "todo_complete_task", "Mark a task completed.",
+	add(s, d, nil, "todo_complete_task", "Mark a task completed.",
 		wrap(todo.CompleteTask))
-	add(s, d, "todo_add_checklist_item", "Add a checklist item to a task.",
+	add(s, d, additive, "todo_add_checklist_item", "Add a checklist item to a task.",
 		wrap(todo.AddChecklistItem))
-	add(s, d, "todo_toggle_checklist_item", "Check or uncheck a checklist item, found by id or by exact name (case-insensitive). Without `checked` it flips the current state.",
+	add(s, d, nil, "todo_toggle_checklist_item", "Check or uncheck a checklist item, found by id or by exact name (case-insensitive). Without `checked` it flips the current state.",
 		wrap(todo.ToggleChecklistItem))
+	add(s, d, destructive, "todo_delete_list", "Delete a task list and all its tasks; this cannot be undone. Takes the exact list name (case-insensitive, no prefixes); built-in lists (Tasks, Flagged Emails) and names shared by several lists are refused.",
+		wrap(todo.DeleteList))
 	return s
 }
 
+// Unannotated tools count as possibly destructive (MCP spec default): update, complete and toggle change existing data.
+var (
+	readOnly    = &mcp.ToolAnnotations{ReadOnlyHint: true}
+	additive    = &mcp.ToolAnnotations{DestructiveHint: new(false)}
+	destructive = &mcp.ToolAnnotations{DestructiveHint: new(true)}
+)
+
 type toolFunc[In any] func(ctx context.Context, c *graph.Client, in In) (any, error)
 
-func add[In any](s *mcp.Server, d deps, name, desc string, fn toolFunc[In]) {
-	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc}, run(d, name, fn))
+func add[In any](s *mcp.Server, d deps, ann *mcp.ToolAnnotations, name, desc string, fn toolFunc[In]) {
+	mcp.AddTool(s, &mcp.Tool{Name: name, Description: desc, Annotations: ann}, run(d, name, fn))
 }
 
 // wrap adapts a typed todo operation to the any-returning tool signature.

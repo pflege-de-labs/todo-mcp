@@ -60,6 +60,22 @@ claude mcp add ms-todo --scope user \
 
 Inside Claude Code, run `/mcp`. `ms-todo` should be listed as connected with 9 tools. Then ask, e.g., "list my To Do lists".
 
+## Hosted server
+
+The Go server runs at `https://mcp.todo.p4e.io/mcp`; each user signs in with their own Microsoft account.
+
+```sh
+claude mcp add --transport http ms-todo-http https://mcp.todo.p4e.io/mcp --scope user
+```
+
+It has the 9 tools above plus `todo_delete_list`, which deletes a list and all its tasks (exact name only; built-in lists are refused). The tool is marked destructive, and Claude Code asks before each call unless you allow it. To turn it off for yourself:
+
+- **Claude Code:** add it to `permissions.deny` in `~/.claude/settings.json`:
+  ```json
+  { "permissions": { "deny": ["mcp__ms-todo-http__todo_delete_list"] } }
+  ```
+- **claude.ai:** Settings → Connectors → the connector → switch the tool off.
+
 ## Development
 
 - `npm run build` compiles `src/` to `dist/`.

@@ -299,3 +299,37 @@ func TestChecklistItems(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET":
+			_, _ = io.WriteString(w, `{"value":[{"id":"L0","displayName":"Tasks","wellknownListName":"defaultList"},`+
+				`{"id":"a/b=","displayName":"tmp-list","wellknownListName":"none"},{"id":"D1","displayName":"dup"},{"id":"D2","displayName":"Dup"}]}`)
+		case r.Method == "DELETE" && r.URL.EscapedPath() == "/me/todo/lists/a%2Fb=":
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.EscapedPath())
+			w.WriteHeader(500)
+		}
+	}))
+	defer srv.Close()
+	m, _, _ := telemetry.New()
+	c := graph.NewClient(srv.URL, "t", srv.Client(), m)
+	ctx := context.Background()
+	got, err := DeleteList(ctx, c, DeleteListIn{" TMP-LIST "})
+	if err != nil || js(t, got) != `{"id":"a/b=","displayName":"tmp-list","wellknownListName":"none","deleted":true}` {
+		t.Fatalf("%s %v", js(t, got), err)
+	}
+	for name, errHas := range map[string]string{
+		"tasks": "built-in list",
+		"tmp":   `no list is named exactly "tmp"`, // prefixes never match
+		"a/b=":  "no list is named exactly",       // nor ids
+		"dup":   "2 lists are named",
+		"":      "no list is named exactly",
+	} {
+		if _, err := DeleteList(ctx, c, DeleteListIn{name}); err == nil || !strings.Contains(err.Error(), errHas) {
+			t.Errorf("%q: %v, want %q", name, err, errHas)
+		}
+	}
+}

@@ -273,3 +273,14 @@ func TestParallelSignInsKeepTheirCookies(t *testing.T) {
 		t.Fatalf("A consent %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestErrorPageIsStyledHTML(t *testing.T) {
+	mux, s := newTestServer(t)
+	rec := post(mux, txOf(t, get(mux, authQuery(regClient(t, s, "x"), nil), "")), base, "")
+	h, b := rec.Header(), rec.Body.String()
+	if rec.Code != 400 || h.Get("Content-Type") != "text/html; charset=utf-8" || h.Get("X-Content-Type-Options") != "nosniff" ||
+		h.Get("X-Frame-Options") != "DENY" || h.Get("Cache-Control") != "no-store" ||
+		!strings.Contains(b, "browser session missing, start again") || !strings.Contains(b, "<style>") {
+		t.Fatalf("%d %v %s", rec.Code, h, b)
+	}
+}

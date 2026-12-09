@@ -96,3 +96,54 @@ func TestLoadStateKeyTrimsWhitespace(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func emaEnv(over map[string]string) func(string) string {
+	m := map[string]string{
+		"EMA_ENABLED": "true", "EMA_TRUSTED_ISSUERS": "https://identity.anthropic.com/issuers/abc",
+		"EMA_EMAIL_DOMAINS": "Example.COM", "EMA_GROUP_ID": "g", "EMA_CLIENT_ID": "ec", "EMA_CLIENT_SECRET": "es",
+	}
+	for k, v := range over {
+		m[k] = v
+	}
+	return env(m)
+}
+
+func TestLoadEMADisabledByDefault(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.EMA.Enabled || strings.Contains(strings.Join(c.AllowedRedirects, ","), "idjag") {
+		t.Fatalf("%v %+v", err, c)
+	}
+}
+
+func TestLoadEMA(t *testing.T) {
+	c, err := Load(emaEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := c.EMA
+	if !e.Enabled || e.Domains[0] != "example.com" || e.GroupID != "g" || e.ClientID != "ec" || e.ClientSecret != "es" ||
+		c.AllowedRedirects[len(c.AllowedRedirects)-1] != IDJAGRedirect {
+		t.Fatalf("%+v %v", e, c.AllowedRedirects)
+	}
+}
+
+func TestLoadEMARejects(t *testing.T) {
+	for name, over := range map[string]map[string]string{
+		"bad flag":       {"EMA_ENABLED": "yes"},
+		"no issuers":     {"EMA_TRUSTED_ISSUERS": ""},
+		"other host":     {"EMA_TRUSTED_ISSUERS": "https://evil.example/issuers/abc"},
+		"lookalike host": {"EMA_TRUSTED_ISSUERS": "https://identity.anthropic.com.evil/issuers/abc"},
+		"empty id":       {"EMA_TRUSTED_ISSUERS": "https://identity.anthropic.com/issuers/"},
+		"trailing slash": {"EMA_TRUSTED_ISSUERS": "https://identity.anthropic.com/issuers/abc/"},
+		"http":           {"EMA_TRUSTED_ISSUERS": "http://identity.anthropic.com/issuers/abc"},
+		"no domains":     {"EMA_EMAIL_DOMAINS": ""},
+		"domain with @":  {"EMA_EMAIL_DOMAINS": "@example.com"},
+		"no group":       {"EMA_GROUP_ID": ""},
+		"no client":      {"EMA_CLIENT_ID": ""},
+		"no secret":      {"EMA_CLIENT_SECRET": ""},
+	} {
+		if _, err := Load(emaEnv(over)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

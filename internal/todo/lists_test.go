@@ -27,3 +27,20 @@ func TestListListsPages(t *testing.T) {
 		t.Fatalf("got %+v err %v", got, err)
 	}
 }
+
+// App-only tokens must address the user by object id; /me would fail or, worse, mean nothing.
+func TestForUserUsesUsersPath(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.EscapedPath())
+		_, _ = fmt.Fprint(w, `{"value":[{"id":"L1","displayName":"A"}]}`)
+	}))
+	defer srv.Close()
+	c := graph.NewClient(srv.URL, "t", srv.Client(), nil).ForUser("o/1")
+	if _, err := ListTasks(context.Background(), c, ListTasksIn{ListRef: ListRef{ListName: "A"}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 2 || paths[0] != "/users/o%2F1/todo/lists" || paths[1] != "/users/o%2F1/todo/lists/L1/tasks" {
+		t.Fatalf("paths %v", paths)
+	}
+}

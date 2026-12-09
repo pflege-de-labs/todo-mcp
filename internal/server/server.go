@@ -18,14 +18,15 @@ import (
 
 type deps struct {
 	obo      *graph.OBO
+	app      *graph.AppToken // nil unless EMA is enabled
 	graphURL string
 	hc       *http.Client
 	m        *telemetry.Metrics
 }
 
-func New(obo *graph.OBO, graphURL string, hc *http.Client, m *telemetry.Metrics, version string) *mcp.Server {
+func New(obo *graph.OBO, app *graph.AppToken, graphURL string, hc *http.Client, m *telemetry.Metrics, version string) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: "ms-todo", Version: version}, nil)
-	d := deps{obo, graphURL, hc, m}
+	d := deps{obo, app, graphURL, hc, m}
 	add(s, d, readOnly, "todo_list_lists", "List all Microsoft To Do task lists (id, displayName, wellknownListName).",
 		func(ctx context.Context, c *graph.Client, _ any) (any, error) { return todo.ListLists(ctx, c) })
 	add(s, d, additive, "todo_create_list", "Create a task list. If a list with the same name (case-insensitive) exists, returns it with created=false instead.",
@@ -80,18 +81,11 @@ func run[In any](d deps, name string, fn toolFunc[In]) mcp.ToolHandlerFor[In, an
 }
 
 func exec[In any](ctx context.Context, d deps, req *mcp.CallToolRequest, fn toolFunc[In], in In) (string, error) {
-	raw := ""
-	if req.Extra != nil {
-		raw = resource.RawToken(req.Extra.TokenInfo)
-	}
-	if raw == "" {
-		return "", errors.New("missing caller token")
-	}
-	gt, err := d.obo.Token(ctx, raw)
+	c, err := client(ctx, d, req)
 	if err != nil {
 		return "", err
 	}
-	out, err := fn(ctx, graph.NewClient(d.graphURL, gt, d.hc, d.m), in)
+	out, err := fn(ctx, c, in)
 	if err != nil {
 		return "", err
 	}
@@ -102,4 +96,30 @@ func exec[In any](ctx context.Context, d deps, req *mcp.CallToolRequest, fn tool
 		return "", err
 	}
 	return string(bytes.TrimRight(b.Bytes(), "\n")), nil
+}
+
+// client picks the Graph identity: on-behalf-of the caller, or app-only scoped to the EMA user.
+func client(ctx context.Context, d deps, req *mcp.CallToolRequest) (*graph.Client, error) {
+	if req.Extra == nil {
+		return nil, errors.New("missing caller token")
+	}
+	if oid := resource.EMAUser(req.Extra.TokenInfo); oid != "" {
+		if d.app == nil {
+			return nil, errors.New("automatic connection is disabled on this server")
+		}
+		t, err := d.app.Token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return graph.NewClient(d.graphURL, t, d.hc, d.m).ForUser(oid), nil
+	}
+	raw := resource.RawToken(req.Extra.TokenInfo)
+	if raw == "" {
+		return nil, errors.New("missing caller token")
+	}
+	t, err := d.obo.Token(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	return graph.NewClient(d.graphURL, t, d.hc, d.m), nil
 }

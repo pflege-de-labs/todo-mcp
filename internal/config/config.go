@@ -13,9 +13,24 @@ type Config struct {
 	StateKey                                  []byte
 	AllowedRedirects                          []string
 	Addr, MetricsAddr                         string
+	EMA                                       EMA
 	// Not from env; tests point these at fakes.
 	EntraURL, GraphURL string
 }
+
+// EMA configures Claude's org-wide automatic connection (Enterprise Managed Auth); see docs/claude-org-connect.md.
+type EMA struct {
+	Enabled                bool
+	Issuers, Domains       []string
+	GroupID                string
+	ClientID, ClientSecret string // separate app with application permissions
+}
+
+const (
+	emaIssuerPrefix = "https://identity.anthropic.com/issuers/"
+	// IDJAGRedirect is the redirect URI Claude registers for EMA; it never receives a code.
+	IDJAGRedirect = "https://claude.ai/idjag-noop"
+)
 
 var defaultRedirects = []string{"http://localhost:*", "http://127.0.0.1:*", "https://claude.ai/api/mcp/auth_callback"}
 
@@ -68,6 +83,13 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	if c.EMA, err = loadEMA(getenv); err != nil {
+		return Config{}, err
+	}
+	if c.EMA.Enabled {
+		c.AllowedRedirects = append(c.AllowedRedirects, IDJAGRedirect)
+	}
+
 	c.Addr, c.MetricsAddr = getenv("ADDR"), getenv("METRICS_ADDR")
 	if c.Addr == "" {
 		c.Addr = ":8080"
@@ -76,6 +98,49 @@ func Load(getenv func(string) string) (Config, error) {
 		c.MetricsAddr = ":9090"
 	}
 	return c, nil
+}
+
+func list(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func loadEMA(getenv func(string) string) (EMA, error) {
+	switch v := strings.TrimSpace(getenv("EMA_ENABLED")); v {
+	case "", "false":
+		return EMA{}, nil
+	case "true":
+	default:
+		return EMA{}, fmt.Errorf("EMA_ENABLED must be true or false")
+	}
+	e := EMA{Enabled: true, Issuers: list(getenv("EMA_TRUSTED_ISSUERS")), Domains: list(strings.ToLower(getenv("EMA_EMAIL_DOMAINS"))),
+		GroupID: strings.TrimSpace(getenv("EMA_GROUP_ID")), ClientID: strings.TrimSpace(getenv("EMA_CLIENT_ID")),
+		ClientSecret: strings.TrimSpace(getenv("EMA_CLIENT_SECRET"))}
+	for k, v := range map[string]string{"EMA_GROUP_ID": e.GroupID, "EMA_CLIENT_ID": e.ClientID, "EMA_CLIENT_SECRET": e.ClientSecret} {
+		if v == "" {
+			return EMA{}, fmt.Errorf("%s is required when EMA_ENABLED=true", k)
+		}
+	}
+	if len(e.Issuers) == 0 || len(e.Domains) == 0 {
+		return EMA{}, fmt.Errorf("EMA_TRUSTED_ISSUERS and EMA_EMAIL_DOMAINS are required when EMA_ENABLED=true")
+	}
+	for _, i := range e.Issuers {
+		id, ok := strings.CutPrefix(i, emaIssuerPrefix)
+		if !ok || id == "" || strings.ContainsAny(id, "/?#") {
+			return EMA{}, fmt.Errorf("EMA_TRUSTED_ISSUERS entry %q is not a Claude issuer URL (%s<id>)", i, emaIssuerPrefix)
+		}
+	}
+	for _, d := range e.Domains {
+		if strings.ContainsAny(d, "@/ ") || !strings.Contains(d, ".") {
+			return EMA{}, fmt.Errorf("EMA_EMAIL_DOMAINS entry %q is not a domain", d)
+		}
+	}
+	return e, nil
 }
 
 func (c Config) tenant() string { return c.EntraURL + "/" + c.TenantID }

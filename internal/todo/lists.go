@@ -17,7 +17,7 @@ type List struct {
 }
 
 func ListLists(ctx context.Context, c *graph.Client) ([]List, error) {
-	l, err := graph.All[List](ctx, c, "/me/todo/lists", 0)
+	l, err := graph.All[List](ctx, c, c.Me()+"/todo/lists", 0)
 	if l == nil {
 		l = []List{} // encode as [] not null
 	}
@@ -55,7 +55,7 @@ func DeleteList(ctx context.Context, c *graph.Client, in DeleteListIn) (DeletedL
 	if l.WellknownListName != "" && l.WellknownListName != "none" {
 		return DeletedList{}, fmt.Errorf("refusing to delete built-in list %q (%s)", l.DisplayName, l.WellknownListName)
 	}
-	if err := c.Do(ctx, "DELETE", "/me/todo/lists/"+url.PathEscape(l.ID), nil, nil); err != nil {
+	if err := c.Do(ctx, "DELETE", c.Me()+"/todo/lists/"+url.PathEscape(l.ID), nil, nil); err != nil {
 		return DeletedList{}, err
 	}
 	return DeletedList{List: l, Deleted: true}, nil

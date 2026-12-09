@@ -29,6 +29,12 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func session(t *testing.T, graphH http.HandlerFunc) *mcp.ClientSession {
 	t.Helper()
+	return sessionWith(t, graphH, map[string]any{"raw": "caller-token"}, false)
+}
+
+// sessionWith serves the tools to a caller whose token carries extra; withApp enables the app-only (EMA) path.
+func sessionWith(t *testing.T, graphH http.HandlerFunc, extra map[string]any, withApp bool) *mcp.ClientSession {
+	t.Helper()
 	entra := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, `{"access_token":"gt","expires_in":3600}`)
 	}))
@@ -37,9 +43,13 @@ func session(t *testing.T, graphH http.HandlerFunc) *mcp.ClientSession {
 	t.Cleanup(gs.Close)
 	m, _, _ := telemetry.New()
 	obo := graph.NewOBO(config.Config{TenantID: "t", ClientID: "c", ClientSecret: "s", EntraURL: entra.URL}, entra.Client(), m)
-	srv := New(obo, gs.URL, gs.Client(), m, "test")
+	var app *graph.AppToken
+	if withApp {
+		app = graph.NewAppToken(config.Config{TenantID: "t", EntraURL: entra.URL}, entra.Client(), m)
+	}
+	srv := New(obo, app, gs.URL, gs.Client(), m, "test")
 	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
-		return &auth.TokenInfo{Scopes: []string{"access"}, Expiration: time.Now().Add(time.Hour), UserID: "u", Extra: map[string]any{"raw": "caller-token"}}, nil
+		return &auth.TokenInfo{Scopes: []string{"access"}, Expiration: time.Now().Add(time.Hour), UserID: "u", Extra: extra}, nil
 	}
 	h := auth.RequireBearerToken(verify, nil)(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true}))
 	ts := httptest.NewServer(h)
@@ -166,5 +176,30 @@ func TestToolCreateTaskArgs(t *testing.T) {
 	}
 	if body != `{"title":"x","importance":"high"}` {
 		t.Fatalf("graph body %s", body)
+	}
+}
+
+// An EMA token must reach Graph with the app token and only under /users/{its oid}.
+func TestToolEMAUsesAppTokenForUser(t *testing.T) {
+	var paths []string
+	cs := sessionWith(t, func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer gt" {
+			w.WriteHeader(401)
+		}
+		_, _ = fmt.Fprint(w, `{"value":[]}`)
+	}, map[string]any{"ema_oid": "oid-1"}, true)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "todo_list_lists"})
+	if err != nil || res.IsError || len(paths) != 1 || paths[0] != "/users/oid-1/todo/lists" {
+		t.Fatalf("%v %v %v", err, res, paths)
+	}
+}
+
+func TestToolEMARefusedWhenDisabled(t *testing.T) {
+	called := false
+	cs := sessionWith(t, func(http.ResponseWriter, *http.Request) { called = true }, map[string]any{"ema_oid": "oid-1"}, false)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "todo_list_lists"})
+	if err != nil || !res.IsError || called || text(t, res) != "automatic connection is disabled on this server" {
+		t.Fatalf("%v %v called=%v", err, res, called)
 	}
 }

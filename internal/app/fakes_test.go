@@ -19,9 +19,11 @@ import (
 )
 
 const (
-	tenant   = "tenant1"
-	clientID = "client1"
-	secret   = "s3cret"
+	tenant    = "tenant1"
+	clientID  = "client1"
+	secret    = "s3cret"
+	emaClient = "ema1" // the separate app-only registration
+	emaSecret = "ema-s3cret"
 )
 
 type fakeEntra struct {
@@ -100,11 +102,22 @@ func (f *fakeEntra) token(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": code})
 	}
 	form := r.PostForm
+	out := map[string]any{"expires_in": 3600}
+	if form.Get("grant_type") == "client_credentials" {
+		if form.Get("client_id") != emaClient || form.Get("client_secret") != emaSecret || form.Get("scope") != "https://graph.microsoft.com/.default" {
+			bad("invalid_client")
+			return
+		}
+		g := fmt.Sprintf("app-token-%d", len(f.graphToks))
+		f.graphToks[g] = true
+		out["access_token"] = g
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	}
 	if form.Has("resource") || form.Get("client_id") != clientID || form.Get("client_secret") != secret {
 		bad("invalid_request")
 		return
 	}
-	out := map[string]any{"expires_in": 3600}
 	switch form.Get("grant_type") {
 	case "authorization_code":
 		rec, ok := f.codes[form.Get("code")]
@@ -151,6 +164,17 @@ func newFakeGraph(t *testing.T, e *fakeEntra) *httptest.Server {
 	mux.HandleFunc("GET /v1.0/me/todo/lists", func(w http.ResponseWriter, r *http.Request) {
 		if !e.isGraphToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
 			w.WriteHeader(401)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"value":[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]}`)
+	})
+	mux.HandleFunc("GET /v1.0/users/{id}/todo/lists", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer app-token-") || !e.isGraphToken(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) {
+			w.WriteHeader(401)
+			return
+		}
+		if r.PathValue("id") != "user1" {
+			_, _ = fmt.Fprint(w, `{"value":[{"id":"9","displayName":"Someone else's"}]}`)
 			return
 		}
 		_, _ = fmt.Fprint(w, `{"value":[{"id":"1","displayName":"Tasks","wellknownListName":"defaultList"}]}`)

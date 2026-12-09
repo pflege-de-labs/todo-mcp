@@ -76,6 +76,8 @@ It has the 9 tools above plus `todo_delete_list`, which deletes a list and all i
   ```
 - **claude.ai:** Settings → Connectors → the connector → switch the tool off.
 
+Claude Team/Enterprise admins can optionally connect it for the whole org without member sign-in; it is off by default. See [docs/claude-org-connect.md](docs/claude-org-connect.md) for the risks and setup.
+
 ## Development
 
 - `npm run build` compiles `src/` to `dist/`.

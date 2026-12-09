@@ -3,14 +3,20 @@ package oauth
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/pflege-de-labs/todo-mcp/internal/config"
+	"github.com/pflege-de-labs/todo-mcp/internal/ema"
+	"github.com/pflege-de-labs/todo-mcp/internal/resource"
 )
 
 // rtData is the sealed refresh token handed to clients; Entra's token stays inside.
@@ -81,9 +87,73 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.entraToken(w, r, hash, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt.RT}})
+	case jwtBearer:
+		if s.ema == nil {
+			fail(400, "unsupported_grant_type", "")
+			return
+		}
+		if !slices.Contains(c.RedirectURIs, config.IDJAGRedirect) {
+			fail(400, "unauthorized_client", "client is not registered for automatic connection")
+			return
+		}
+		if res := f.Get("resource"); res != "" && !sameResource(res, s.cfg.BaseURL+"/mcp") {
+			fail(400, "invalid_target", "resource is not this server")
+			return
+		}
+		s.emaToken(w, r, f.Get("assertion"), f.Get("client_id"))
 	default:
 		fail(400, "unsupported_grant_type", "")
 	}
+}
+
+const (
+	jwtBearer = "urn:ietf:params:oauth:grant-type:jwt-bearer"
+	emaTTL    = time.Hour // Claude re-asserts on expiry; bounds access after removal from the Claude org
+)
+
+// emaToken issues an access token for a Claude-issued assertion; no refresh token, per Claude's EMA guide.
+func (s *Server) emaToken(w http.ResponseWriter, r *http.Request, assertion, clientID string) {
+	oid, sub, err := s.ema.Exchange(r.Context(), assertion, clientID)
+	if err != nil {
+		e := &ema.Error{Code: "server_error", Check: "exchange", Desc: "automatic connection failed"}
+		errors.As(err, &e)
+		status := 400
+		if e.Code == "server_error" {
+			status = 500
+		}
+		s.failed(r, "token", e.Code, e.Desc, "grant_type", jwtBearer, "check", e.Check)
+		oauthErr(w, status, e.Code, e.Desc)
+		return
+	}
+	exp := time.Now().Add(emaTTL)
+	tok, err := s.sealer.Seal(resource.EMAKind, resource.EMAToken{OID: oid, Exp: exp.Unix()}, emaTTL)
+	if err != nil {
+		s.failed(r, "token", "server_error", "cannot issue token", "grant_type", jwtBearer)
+		oauthErr(w, 500, "server_error", "cannot issue token")
+		return
+	}
+	slog.Info("ema token", "oid", oid, "sub", sub) // audit: who Claude asserted and whose data the token reaches
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	s.m.OAuth(r.Context(), "token", "ok")
+	writeJSON(w, 200, map[string]any{"access_token": tok, "token_type": "Bearer", "expires_in": int(emaTTL.Seconds()), "scope": "access"})
+}
+
+// sameResource compares URLs ignoring a trailing slash, host case and a default port.
+func sameResource(a, b string) bool {
+	norm := func(v string) string {
+		u, err := url.Parse(v)
+		if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return "\x00" + v
+		}
+		host := strings.ToLower(u.Hostname())
+		defaultPort := map[string]string{"https": "443", "http": "80"}[u.Scheme]
+		if p := u.Port(); p != "" && p != defaultPort {
+			host += ":" + p
+		}
+		return strings.ToLower(u.Scheme) + "://" + host + strings.TrimSuffix(u.EscapedPath(), "/")
+	}
+	return norm(a) == norm(b)
 }
 
 func (s *Server) entraToken(w http.ResponseWriter, r *http.Request, clientHash string, v url.Values) {

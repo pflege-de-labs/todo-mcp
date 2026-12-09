@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ func (e *Error) Error() string { return e.Message }
 
 type Client struct {
 	base, token string
+	user        string // Entra object id for app-only tokens; empty means the signed-in user (/me)
 	hc          *http.Client
 	m           *telemetry.Metrics
 	sleep       func(context.Context, time.Duration) error
@@ -37,6 +39,21 @@ type Client struct {
 
 func NewClient(baseURL, token string, hc *http.Client, m *telemetry.Metrics) *Client {
 	return &Client{base: strings.TrimRight(baseURL, "/"), token: token, hc: hc, m: m, sleep: sleepCtx}
+}
+
+// ForUser returns a copy that addresses user's data; app-only tokens cannot use /me.
+func (c *Client) ForUser(oid string) *Client {
+	cc := *c
+	cc.user = oid
+	return &cc
+}
+
+// Me is the path root of the user whose data the client reads and writes.
+func (c *Client) Me() string {
+	if c.user == "" {
+		return "/me"
+	}
+	return "/users/" + url.PathEscape(c.user)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

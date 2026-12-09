@@ -38,6 +38,42 @@ func Verifier(cfg config.Config, kf jwt.Keyfunc) auth.TokenVerifier {
 	}
 }
 
+// EMAKind seals tokens issued for Claude's automatic connection; they carry only the resolved Entra user.
+const EMAKind = "ema_at"
+
+type EMAToken struct {
+	OID string `json:"o"`
+	Exp int64  `json:"e"`
+}
+
+const emaUserKey = "ema_oid"
+
+// Opener is the sealer that issued the token.
+type Opener interface {
+	Open(kind, token string, v any) error
+}
+
+// EMAVerifier accepts tokens from the jwt-bearer grant and hands everything else to next.
+func EMAVerifier(o Opener, next auth.TokenVerifier) auth.TokenVerifier {
+	return func(ctx context.Context, raw string, r *http.Request) (*auth.TokenInfo, error) {
+		var t EMAToken
+		if err := o.Open(EMAKind, raw, &t); err == nil && t.OID != "" {
+			return &auth.TokenInfo{Scopes: []string{"access"}, Expiration: time.Unix(t.Exp, 0), UserID: t.OID,
+				Extra: map[string]any{emaUserKey: t.OID}}, nil
+		}
+		return next(ctx, raw, r)
+	}
+}
+
+// EMAUser is the Entra object id of a token from the jwt-bearer grant, or "" for an Entra token.
+func EMAUser(ti *auth.TokenInfo) string {
+	if ti == nil {
+		return ""
+	}
+	s, _ := ti.Extra[emaUserKey].(string)
+	return s
+}
+
 func Middleware(cfg config.Config, v auth.TokenVerifier) func(http.Handler) http.Handler {
 	return auth.RequireBearerToken(v, &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: cfg.BaseURL + "/.well-known/oauth-protected-resource",

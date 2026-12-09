@@ -17,8 +17,21 @@ config:
   # Empty uses the server default allowlist.
   allowedRedirectURIs: []
 
-# Existing Secret with keys CLIENT_SECRET and STATE_KEY (required).
+# Existing Secret with keys CLIENT_SECRET and STATE_KEY (required), plus EMA_CLIENT_SECRET when ema.enabled.
 existingSecret: ""
+
+# Claude's org-wide automatic connection (Enterprise Managed Auth): app-only Graph access for Claude-asserted users.
+# Off by default; read docs/claude-org-connect.md before enabling. Requires replicaCount: 1.
+ema:
+  enabled: false
+  # Exact Claude issuer URLs, https://identity.anthropic.com/issuers/<id>.
+  trustedIssuers: []
+  # Email domains allowed to connect, e.g. [example.com].
+  emailDomains: []
+  # Object id of the Entra security group whose members may connect.
+  groupID: ""
+  # Client id of the separate app registration with application permissions.
+  clientID: ""
 
 # Must exceed preStopSleepSeconds plus the server's 60 s shutdown timeout.
 terminationGracePeriodSeconds: 75

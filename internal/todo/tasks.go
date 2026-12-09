@@ -139,10 +139,12 @@ func (t graphTask) compact(list string) Task {
 
 func (c graphItem) compact() Item { return Item{ID: c.ID, Name: c.DisplayName, Checked: c.IsChecked} }
 
-func tasksPath(listID string) string { return "/me/todo/lists/" + url.PathEscape(listID) + "/tasks" }
+func tasksPath(c *graph.Client, listID string) string {
+	return c.Me() + "/todo/lists/" + url.PathEscape(listID) + "/tasks"
+}
 
-func itemsPath(listID, taskID string) string {
-	return tasksPath(listID) + "/" + url.PathEscape(taskID) + "/checklistItems"
+func itemsPath(c *graph.Client, listID, taskID string) string {
+	return tasksPath(c, listID) + "/" + url.PathEscape(taskID) + "/checklistItems"
 }
 
 func getList(ctx context.Context, c *graph.Client, ref ListRef) (List, error) {
@@ -213,7 +215,7 @@ func CreateList(ctx context.Context, c *graph.Client, in CreateListIn) (CreatedL
 		}
 	}
 	var l List
-	err = c.Do(ctx, "POST", "/me/todo/lists", map[string]string{"displayName": name}, &l)
+	err = c.Do(ctx, "POST", c.Me()+"/todo/lists", map[string]string{"displayName": name}, &l)
 	return CreatedList{List: l, Created: true}, err
 }
 
@@ -246,7 +248,7 @@ func ListTasks(ctx context.Context, c *graph.Client, in ListTasksIn) (TaskPage, 
 	if err != nil {
 		return TaskPage{}, err
 	}
-	gt, err := graph.All[graphTask](ctx, c, tasksPath(list.ID)+"?"+q.Encode(), top)
+	gt, err := graph.All[graphTask](ctx, c, tasksPath(c, list.ID)+"?"+q.Encode(), top)
 	if err != nil {
 		return TaskPage{}, err
 	}
@@ -259,14 +261,14 @@ func ListTasks(ctx context.Context, c *graph.Client, in ListTasksIn) (TaskPage, 
 
 func createIn(ctx context.Context, c *graph.Client, list List, t NewTask, f graphFields) (Task, error) {
 	var created graphTask
-	if err := c.Do(ctx, "POST", tasksPath(list.ID), f, &created); err != nil {
+	if err := c.Do(ctx, "POST", tasksPath(c, list.ID), f, &created); err != nil {
 		return Task{}, err
 	}
 	out := created.compact(list.DisplayName)
 	// Sequential so the item order in To Do matches the input order.
 	for _, n := range t.Checklist {
 		var it graphItem
-		if err := c.Do(ctx, "POST", itemsPath(list.ID, created.ID), map[string]string{"displayName": n}, &it); err != nil {
+		if err := c.Do(ctx, "POST", itemsPath(c, list.ID, created.ID), map[string]string{"displayName": n}, &it); err != nil {
 			out.Errors = append(out.Errors, fmt.Sprintf("checklist item %q: %v", n, err))
 			continue
 		}
@@ -379,7 +381,7 @@ func UpdateTask(ctx context.Context, c *graph.Client, in UpdateTaskIn) (Task, er
 		return Task{}, err
 	}
 	var t graphTask
-	if err := c.Do(ctx, "PATCH", tasksPath(list.ID)+"/"+url.PathEscape(in.TaskID), f, &t); err != nil {
+	if err := c.Do(ctx, "PATCH", tasksPath(c, list.ID)+"/"+url.PathEscape(in.TaskID), f, &t); err != nil {
 		return Task{}, err
 	}
 	return t.compact(list.DisplayName), nil
@@ -399,7 +401,7 @@ func AddChecklistItem(ctx context.Context, c *graph.Client, in AddChecklistItemI
 		return Item{}, err
 	}
 	var it graphItem
-	err = c.Do(ctx, "POST", itemsPath(list.ID, in.TaskID), map[string]string{"displayName": name}, &it)
+	err = c.Do(ctx, "POST", itemsPath(c, list.ID, in.TaskID), map[string]string{"displayName": name}, &it)
 	return it.compact(), err
 }
 
@@ -415,7 +417,7 @@ func ToggleChecklistItem(ctx context.Context, c *graph.Client, in ToggleChecklis
 	if err != nil {
 		return Item{}, err
 	}
-	path := itemsPath(list.ID, in.TaskID)
+	path := itemsPath(c, list.ID, in.TaskID)
 	items, err := graph.All[graphItem](ctx, c, path, 0)
 	if err != nil {
 		return Item{}, err

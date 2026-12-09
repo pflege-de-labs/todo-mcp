@@ -3,12 +3,14 @@ package app
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
 	"github.com/MicahParks/keyfunc/v3"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/pflege-de-labs/todo-mcp/internal/config"
+	"github.com/pflege-de-labs/todo-mcp/internal/ema"
 	"github.com/pflege-de-labs/todo-mcp/internal/graph"
 	"github.com/pflege-de-labs/todo-mcp/internal/oauth"
 	"github.com/pflege-de-labs/todo-mcp/internal/resource"
@@ -46,13 +48,23 @@ func New(ctx context.Context, cfg config.Config, hc *http.Client, version string
 	}
 
 	mux := http.NewServeMux()
-	oauth.NewServer(cfg, sealer, allow, hc, m).Register(mux)
+	os := oauth.NewServer(cfg, sealer, allow, hc, m)
+	verify := resource.Verifier(cfg, kf.Keyfunc)
+	var app *graph.AppToken
+	if cfg.EMA.Enabled {
+		app = graph.NewAppToken(cfg, hc, m)
+		os.EnableEMA(&ema.Service{V: ema.NewVerifier(ctx, cfg.BaseURL, cfg.EMA.Issuers, hc),
+			D: ema.NewDirectory(cfg.GraphURL, app, hc, m, cfg.EMA.Domains, cfg.EMA.GroupID)})
+		verify = resource.EMAVerifier(sealer, verify)
+		slog.Warn("EMA enabled: Claude-issued assertions get app-only Graph access", "issuers", cfg.EMA.Issuers, "domains", cfg.EMA.Domains)
+	}
+	os.Register(mux)
 
-	srv := server.New(graph.NewOBO(cfg, hc, m), cfg.GraphURL, hc, m, version)
+	srv := server.New(graph.NewOBO(cfg, hc, m), app, cfg.GraphURL, hc, m, version)
 	mcpH := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
 		&mcp.StreamableHTTPOptions{Stateless: true})
 	// Stateless mode serves only POST; method-less patterns would let junk methods into metrics labels.
-	mux.Handle("POST /mcp", m.Route("mcp", resource.Middleware(cfg, resource.Verifier(cfg, kf.Keyfunc))(deadline(55*time.Second, mcpH))))
+	mux.Handle("POST /mcp", m.Route("mcp", resource.Middleware(cfg, verify)(deadline(55*time.Second, mcpH))))
 
 	ready := func() bool {
 		keys, err := kf.Storage().KeyReadAll(context.Background())

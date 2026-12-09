@@ -9,6 +9,10 @@ Deploys the todo-mcp server (Microsoft To Do over MCP, Entra ID OAuth): a Deploy
 
 `config.allowedRedirectURIs` is optional; empty keeps the server default allowlist.
 
+## Claude org-wide automatic connection (optional)
+
+`ema.enabled` (default `false`) lets Claude connect all org members without a Microsoft sign-in, using app-only Graph access. It needs `ema.trustedIssuers`, `ema.emailDomains`, `ema.groupID` and `ema.clientID`, the Secret key `EMA_CLIENT_SECRET`, and `replicaCount: 1`. Read [docs/claude-org-connect.md](../../docs/claude-org-connect.md) for risks and Entra setup first.
+
 ## Example
 
 ```yaml

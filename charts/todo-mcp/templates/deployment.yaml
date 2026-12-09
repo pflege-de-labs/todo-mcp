@@ -65,6 +65,28 @@ spec:
                 secretKeyRef:
                   name: {{ $secret }}
                   key: STATE_KEY
+            {{- with .Values.ema }}
+            {{- if .enabled }}
+            {{- if ne (int $.Values.replicaCount) 1 }}
+            {{- fail "ema.enabled requires replicaCount: 1 (the assertion replay check is per pod)" }}
+            {{- end }}
+            - name: EMA_ENABLED
+              value: "true"
+            - name: EMA_TRUSTED_ISSUERS
+              value: {{ required "ema.trustedIssuers is required" (join "," .trustedIssuers) | quote }}
+            - name: EMA_EMAIL_DOMAINS
+              value: {{ required "ema.emailDomains is required" (join "," .emailDomains) | quote }}
+            - name: EMA_GROUP_ID
+              value: {{ required "ema.groupID is required" .groupID | quote }}
+            - name: EMA_CLIENT_ID
+              value: {{ required "ema.clientID is required" .clientID | quote }}
+            - name: EMA_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: EMA_CLIENT_SECRET
+            {{- end }}
+            {{- end }}
           {{- if .Values.preStopSleepSeconds }}
           lifecycle:
             preStop:

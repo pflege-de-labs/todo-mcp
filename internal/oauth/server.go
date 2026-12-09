@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -11,7 +12,13 @@ import (
 	"github.com/pflege-de-labs/todo-mcp/internal/telemetry"
 )
 
+// Exchanger verifies a Claude-issued assertion and returns the Entra user; see internal/ema.
+type Exchanger interface {
+	Exchange(ctx context.Context, assertion, clientID string) (oid, sub string, err error)
+}
+
 type Server struct {
+	ema       Exchanger // nil: jwt-bearer grant disabled
 	cfg       config.Config
 	sealer    *Sealer
 	allowlist Allowlist
@@ -22,6 +29,9 @@ type Server struct {
 func NewServer(cfg config.Config, s *Sealer, a Allowlist, hc *http.Client, m *telemetry.Metrics) *Server {
 	return &Server{cfg: cfg, sealer: s, allowlist: a, hc: hc, m: m}
 }
+
+// EnableEMA turns on the jwt-bearer grant for Claude's automatic connection.
+func (s *Server) EnableEMA(x Exchanger) { s.ema = x }
 
 func (s *Server) Register(mux *http.ServeMux) {
 	prm := auth.ProtectedResourceMetadataHandler(&oauthex.ProtectedResourceMetadata{
@@ -40,6 +50,10 @@ func (s *Server) Register(mux *http.ServeMux) {
 
 func (s *Server) asMetadata(w http.ResponseWriter, _ *http.Request) {
 	b := s.cfg.BaseURL
+	grants := []string{"authorization_code", "refresh_token"}
+	if s.ema != nil {
+		grants = append(grants, jwtBearer)
+	}
 	writeJSON(w, 200, oauthex.AuthServerMeta{
 		Issuer:                            b,
 		AuthorizationEndpoint:             b + "/authorize",
@@ -47,7 +61,7 @@ func (s *Server) asMetadata(w http.ResponseWriter, _ *http.Request) {
 		RegistrationEndpoint:              b + "/register",
 		JWKSURI:                           s.cfg.JWKSURL(),
 		ResponseTypesSupported:            []string{"code"},
-		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
+		GrantTypesSupported:               grants,
 		CodeChallengeMethodsSupported:     []string{"S256"},
 		TokenEndpointAuthMethodsSupported: []string{"none"},
 		ScopesSupported:                   []string{"access"},
